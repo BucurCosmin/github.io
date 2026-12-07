@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sincronizare generatoare navale</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm, precise training simulator for marine engineers
+   IDEA: the generator section of a ship's main switchboard (TPD) with its synchronising panel
+   PICTURE: live synchroscope, lamp set, analogue meters, breakers, oscilloscope trace
+   COLOUR/TYPE: RAL 7035 switchboard grey, black dials, red/green breaker lamps, amber for synchronism; Barlow Condensed labels
+   LAYOUT: instrument deck (meters | synchroscope | controls), then scope, mimic, log, lab tasks */
+:root{color-scheme:light dark;
+--bg:light-dark(#cfd3cc,#121618);--panel:light-dark(#dde0d9,#1d2326);--face:light-dark(#f6f6f1,#e9ebe4);--ink:light-dark(#15181a,#e5e8e2);
+--mute:light-dark(#4f5a60,#9aa6ab);--line:light-dark(#aab1aa,#38434a);--steel:light-dark(#3b5566,#7fa6bd);--amber:#e3a019;--red:#c62a2f;--green:#1d8a4b;--dial:#15181a;--btn:light-dark(#eceee8,#283035)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.lbl,button,select{font-family:"Barlow Condensed",Barlow,sans-serif}
+.band{padding:clamp(16px,2.4vw,32px) max(3vw,12px)}
+.wrap{max-width:1400px;margin:0 auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header.band{padding-bottom:8px}
+.hd{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between}
+h1{font-size:clamp(28px,3.6vw,44px);line-height:1.05;margin:0;font-weight:700;text-wrap:balance}
+.sub{margin:6px 0 0;color:var(--mute);max-width:68ch}
+.tb{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+select,button{font-size:16px;min-height:44px;border-radius:6px;border:1px solid var(--line);background:var(--btn);color:var(--ink);padding:0 12px;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+button{font-weight:600;letter-spacing:.02em;touch-action:none;user-select:none}
+button:active,button.on{filter:brightness(.88)}
+</style>
+<header class="band"><div class="wrap hd">
+  <div><h1>Sincronizarea generatoarelor navale — panou TPD</h1>
+  <p class="sub">Simulator pentru cursul 5: două diesel-generatoare pe bara principală, sincronoscop cu ac, lămpi de sincronizare, releu de verificare a sincronismului (25) și sincronizator automat (25A) cu compensarea timpului de închidere a întrerupătorului.</p></div>
+  <div class="tb">
+    <label class="lbl" for="sc">Scenariu</label>
+    <select id="sc">
+      <option value="normal">1 · Pornire DG1 și sincronizare automată</option>
+      <option value="df">2 · Manual: DG1 la 47 Hz</option>
+      <option value="du">3 · Manual: tensiune DG1 scăzută</option>
+      <option value="tcb">4 · Timp întrerupător compensat greșit</option>
+      <option value="opp">5 · Cuplare greșită (25 dezactivat)</option>
+      <option value="load">6 · Sarcină fluctuantă, semiautomat</option>
+      <option value="blackout">7 · Blackout: cuplare pe bară moartă</option>
+    </select>
+    <select id="spd" aria-label="Viteza simulării"><option value="1">Timp real</option><option value="0.5">Încetinit ×0,5</option><option value="0.2">Încetinit ×0,2</option></select>
+    <select id="net" aria-label="Rețeaua navei"><option value="50">400 V / 50 Hz</option><option value="60">440 V / 60 Hz</option></select>
+    <button id="rst">Reia scenariul</button>
+  </div>
+</div></header>
+
+<style>
+.deck{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr) minmax(0,.95fr);gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 1px 2px rgba(0,0,0,.12)}
+.card h2{font-size:20px;margin:0 0 8px;font-weight:700;line-height:1.1}
+.meters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.mt{background:var(--dial);border-radius:8px;padding:6px;box-shadow:inset 0 0 0 3px #2b3236}
+.mt canvas{display:block;width:100%;height:132px}
+.ss{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;justify-items:center}
+.ssbox{width:min(100%,330px);aspect-ratio:1;background:var(--dial);border-radius:14px;padding:10px;box-shadow:inset 0 0 0 4px #2b3236}
+.ssbox canvas{width:100%;height:100%;display:block}
+.lamps{display:flex;gap:18px;align-items:center;justify-content:center;flex-wrap:wrap}
+.lamp{width:46px;height:46px;border-radius:50%;border:3px solid #333;background:#3a2a10;box-shadow:inset 0 -4px 8px rgba(0,0,0,.5)}
+.small{font-size:14px;color:var(--mute)}
+.read{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%;text-align:center}
+.read div{background:var(--face);color:#15181a;border-radius:6px;padding:6px 4px;border:1px solid var(--line)}
+.read b{display:block;font:700 22px/1.1 "Barlow Condensed",sans-serif;white-space:nowrap}
+.read span{font-size:13px;color:#4f5a60}
+.ok{color:var(--green)!important}.bad{color:var(--red)!important}
+.verd{width:100%;border-radius:8px;padding:10px 12px;background:var(--face);color:#15181a;border:2px solid var(--line);min-height:84px}
+.verd b{font:700 22px/1.1 "Barlow Condensed",sans-serif;display:block}
+@media(max-width:1100px){.deck{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.ctl{grid-column:1/-1}}
+@media(max-width:700px){.deck{grid-template-columns:minmax(0,1fr)}.ctl{grid-column:auto}}
+</style>
+<main class="band" style="padding-top:8px"><div class="wrap">
+<section class="deck">
+  <div class="card">
+    <h2>Aparate de măsură</h2>
+    <div class="meters">
+      <div class="mt"><canvas id="mVb"></canvas></div>
+      <div class="mt"><canvas id="mVg"></canvas></div>
+      <div class="mt"><canvas id="mFb"></canvas></div>
+      <div class="mt"><canvas id="mFg"></canvas></div>
+      <div class="mt"><canvas id="mP1"></canvas></div>
+      <div class="mt"><canvas id="mP2"></canvas></div>
+    </div>
+    <p class="small" style="margin:8px 0 0">Voltmetrul și frecvențmetrul „generator” urmăresc generatorul selectat pentru sincronizare. Kilowattmetrele arată ambele grupuri.</p>
+  </div>
+
+  <div class="card">
+    <h2 id="ssT">Sincronoscop — DG1 față de bară</h2>
+    <div class="ss">
+      <div class="ssbox"><canvas id="ssc" aria-label="Sincronoscop"></canvas></div>
+      <div class="lamps" aria-label="Lămpi de sincronizare"><div class="lamp" id="L1"></div><div class="lamp" id="L2"></div><div class="lamp" id="L3"></div>
+        <div class="small" id="lampTxt" style="max-width:15ch">Montaj la stingere</div></div>
+      <div class="read">
+        <div><span>Δf = f<sub>G</sub> − f<sub>bară</sub></span><b id="rDf">—</b></div>
+        <div><span>ΔU</span><b id="rDu">—</b></div>
+        <div><span>Unghi δ</span><b id="rDd">—</b></div>
+        <div><span>Tensiune de bătăi</span><b id="rUb">—</b></div>
+        <div><span>Perioada bătăilor</span><b id="rTb">—</b></div>
+        <div><span>Unghi de avans</span><b id="rAdv">—</b></div>
+      </div>
+      <div class="verd" id="verd"><b>Nicio cuplare încă</b><span class="small">Rezultatul fiecărei închideri a întrerupătorului apare aici: unghiul la contact, curentul de egalizare și verdictul.</span></div>
+    </div>
+  </div>
+
+<style>
+.ctl{display:grid;gap:10px;align-content:start}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.seg button[aria-pressed=true]{background:var(--steel);color:#fff;border-color:var(--steel)}
+.gen{border:1px solid var(--line);border-radius:8px;padding:10px;display:grid;gap:8px;background:var(--btn)}
+.gen h3{margin:0;font-size:18px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
+.row .l{grid-column:1/-1;font-size:13px;color:var(--mute);margin-bottom:-4px}
+.cbOn{background:var(--red)!important;color:#fff!important;border-color:var(--red)!important}
+.cbOff{background:var(--green)!important;color:#fff!important;border-color:var(--green)!important}
+.tag{font:600 14px/1 Barlow,sans-serif;padding:5px 8px;border-radius:20px;background:var(--panel);border:1px solid var(--line);white-space:nowrap}
+.arm{background:var(--amber)!important;color:#15181a!important;border-color:var(--amber)!important}
+.rng{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:center;font-size:15px}
+.rng input{grid-column:1/-1;width:100%;accent-color:var(--steel);min-height:30px}
+.rng output{font-weight:600;white-space:nowrap}
+details summary{cursor:pointer;font:600 18px "Barlow Condensed",sans-serif;min-height:36px}
+.chk{display:flex;gap:8px;align-items:center;font-size:15px;min-height:36px}
+.chk input{width:20px;height:20px;accent-color:var(--steel)}
+</style>
+  <div class="card ctl">
+    <h2>Comandă</h2>
+    <div class="seg" role="group" aria-label="Mod de sincronizare">
+      <button data-mode="manual">Manual</button><button data-mode="semi">Semiautomat</button><button data-mode="auto">Automat</button>
+    </div>
+    <div class="row"><div class="l">Selector sincronizare (comutator pe panou)</div>
+      <button id="sel0">DG1</button><button id="sel1">DG2</button></div>
+    <button id="armB">Pornește sincronizarea</button>
+    <div id="gens"></div>
+    <div class="rng"><label for="pl">Sarcina rețelei navei</label><output id="plO"></output>
+      <input id="pl" type="range" min="0" max="1.6" step="0.01"></div>
+    <label class="chk"><input type="checkbox" id="lsu"> Unitate de partajare a sarcinii (LSU, izocron)</label>
+    <details>
+      <summary>Setări sincronizator și releu 25</summary>
+      <div style="display:grid;gap:8px;margin-top:6px">
+        <div class="rng"><label for="fset">Alunecare maximă f<sub>set</sub></label><output id="fsetO"></output><input id="fset" type="range" min="0.05" max="0.5" step="0.01"></div>
+        <div class="rng"><label for="umax">Diferență de tensiune admisă</label><output id="umaxO"></output><input id="umax" type="range" min="0.02" max="0.12" step="0.005"></div>
+        <div class="rng"><label for="dwin">Fereastră unghi releu 25 (manual)</label><output id="dwinO"></output><input id="dwin" type="range" min="5" max="30" step="1"></div>
+        <div class="rng"><label for="tset">t<sub>CB</sub> setat în sincronizator</label><output id="tsetO"></output><input id="tset" type="range" min="0.02" max="0.4" step="0.005"></div>
+        <div class="rng"><label for="treal">t<sub>CB</sub> real al întrerupătorului</label><output id="trealO"></output><input id="treal" type="range" min="0.02" max="0.4" step="0.005"></div>
+        <label class="chk"><input type="checkbox" id="pos"> Doar alunecare pozitivă (f<sub>G</sub> &gt; f<sub>bară</sub>)</label>
+        <label class="chk"><input type="checkbox" id="chk"> Releu 25 supraveghează închiderea manuală</label>
+        <label class="chk"><input type="checkbox" id="dbus"> Permite cuplarea pe bară moartă</label>
+        <label class="lbl" for="lm" style="font-size:16px">Lămpi de sincronizare</label>
+        <select id="lm"><option value="dark">Montaj la stingere</option><option value="rot">Montaj la lumini rotitoare</option></select>
+      </div>
+    </details>
+  </div>
+</section>
+
+<style>
+.low{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px;margin-top:14px}
+.scope{position:relative;height:300px;background:#0e1412;border-radius:8px}
+.scope canvas{position:absolute;inset:0;width:100%;height:100%}
+.leg{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;margin-top:6px;color:var(--mute)}
+.leg i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:6px}
+.mim{width:100%;height:auto;display:block}
+.log{max-height:220px;overflow:auto;font-size:14px;margin:0;padding:0;list-style:none;border-top:1px solid var(--line)}
+.log li{padding:4px 2px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:4.2em minmax(0,1fr);gap:8px}
+.log time{color:var(--mute);font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:last-child,td:last-child{text-align:left;white-space:normal}
+th{font:600 15px "Barlow Condensed",sans-serif;color:var(--mute)}
+@media(max-width:900px){.low{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="low">
+  <div class="card">
+    <h2>Osciloscop</h2>
+    <div class="scope"><canvas id="osc"></canvas></div>
+    <div class="leg"><span><i style="background:#e3a019"></i>u<sub>G</sub> generator</span><span><i style="background:#7fb7d6"></i>u<sub>bară</sub></span><span><i style="background:#ff5a5f"></i>u<sub>b</sub> = u<sub>G</sub> − u<sub>bară</sub></span><span>jos: anvelopa tensiunii de bătăi, ultimele 12 s</span></div>
+  </div>
+  <div class="card">
+    <h2>Schema monofilară</h2>
+    <svg class="mim" id="mim" viewBox="0 0 420 210" role="img" aria-label="Schema monofilară a barei principale"></svg>
+    <h2 style="margin-top:10px">Jurnal evenimente</h2>
+    <ul class="log" id="log"></ul>
+  </div>
+</section>
+
+<section class="card" style="margin-top:14px">
+  <h2>Istoricul cuplărilor</h2>
+  <div class="scroll"><table><thead><tr><th>t [s]</th><th>Gen.</th><th>Mod</th><th>δ la contact</th><th>Δf [Hz]</th><th>ΔU [%]</th><th>I<sub>egal</sub> [I<sub>n</sub>]</th><th>Verdict</th></tr></thead><tbody id="hist"><tr><td colspan="8" style="text-align:left">Nicio cuplare.</td></tr></tbody></table></div>
+</section>
+
+<style>
+.lab{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-top:14px}
+.lab ol,.lab ul{margin:0;padding-left:1.3em}.lab li{margin:4px 0}
+@media(max-width:900px){.lab{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="lab">
+  <div class="card">
+    <h2>Cum funcționează modelul</h2>
+    <ul>
+      <li>Două grupuri DG de 500 kW cu regulator de turație cu statism 4 % (servomotor „CREȘTE / SCADE”, 0,25 Hz/s) și AVR. Constanta de inerție H = 1,5 s.</li>
+      <li>După cuplare, generatoarele schimbă putere sincronizantă P = K·sin δ prin reactanța tranzitorie; oscilațiile pendulare se amortizează în câteva secunde.</li>
+      <li>Curentul de egalizare la contact: I = |U<sub>G</sub>∠δ − U<sub>bară</sub>| / (X″<sub>d1</sub> + X″<sub>d2</sub>), cu X″<sub>d</sub> = 0,15 u.r.</li>
+      <li>Sincronizatorul automat comandă turația spre f<sub>bară</sub> + f<sub>set</sub>/2, egalizează tensiunea și dă comanda de închidere cu unghiul de avans α = 360°·Δf·t<sub>CB</sub>.</li>
+      <li>Protecții: putere inversă (32) la −8 % timp de 3 s, supracurent la cuplare greșită, pierderea sincronismului, deconectarea consumatorilor neesențiali la suprasarcină.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h2>Lucrare de laborator</h2>
+    <ol>
+      <li>Scenariul 2: egalizați frecvența manual urmărind acul; cuplați la ora 12 și notați δ și I<sub>egal</sub>. Repetați cu acul rotindu-se repede.</li>
+      <li>Scenariul 3: cuplați fără corectarea tensiunii; observați puterea reactivă după cuplare.</li>
+      <li>Scenariul 4: comparați δ la contact pentru t<sub>CB</sub> setat = 40 ms și cel real = 180 ms; corectați setarea și repetați.</li>
+      <li>După cuplare, fără LSU: repartizați sarcina egal cu butoanele de turație, menținând frecvența nominală.</li>
+      <li>Opriți motorul unui DG aflat în paralel și urmăriți declanșarea protecției la putere inversă.</li>
+      <li>Scenariul 7: explicați de ce cuplarea pe bară moartă trebuie permisă unui singur generator la un moment dat.</li>
+    </ol>
+  </div>
+</section>
+</div></main>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const P={fn:50,Un:400,Pn:500,H:1.5,R:0.04,Xt:0.25,Xs:0.15,tg:0.15,tv:0.45,servo:0.25,avr:0.04,Ds:30,XP:1.0};
+const TAU=2*Math.PI, wrap=a=>{a=(a+Math.PI)%TAU;if(a<0)a+=TAU;return a-Math.PI}, deg=a=>a*180/Math.PI, cl=(v,a,b)=>Math.max(a,Math.min(b,v));
+let S, scen='normal', speed=1;
+const mkG=run=>({run,f0:run?P.fn*(1+P.R*0.5):0,w:run?1:0,th:0,Pm:run?0.5:0,E:run?1:0,Eset:1,cb:run,crank:0,Pe:0,Q:0,rp:0,ov:0});
+function fresh(){return{t:0,PL:0.5,dPL:0,noise:0.002,g:[mkG(false),mkG(true)],mode:'auto',sel:0,armed:false,syncT:0,
+  pf:0,pfEnd:0,pu:0,puEnd:0,pnext:0,cmd:null,lastPred:null,hold:{},lsu:true,unload:-1,
+  fset:0.2,Umax:0.05,dwin:10,tset:0.08,treal:0.08,pos:true,chk:true,dbus:true,lamps:'dark',
+  thb:0,Ub:0,fb:0,hnext:0,hist:[],last:null,shots:[]}}
+function load(sc){
+  scen=sc;S=fresh();const g1=S.g[0],g2=S.g[1],fn=P.fn;
+  const runG1=(f,E)=>{g1.run=true;g1.f0=f;g1.w=f/fn;g1.E=E;g1.Eset=E;g1.Pm=0;g1.th=Math.random()*6-3};
+  if(sc==='normal'){S.mode='auto';}
+  if(sc==='df'){S.mode='manual';S.lsu=false;runG1(fn*0.94,1.0);}
+  if(sc==='du'){S.mode='manual';S.lsu=false;runG1(fn*1.004,0.9);}
+  if(sc==='tcb'){S.mode='auto';S.tset=0.04;S.treal=0.18;S.fset=0.4;runG1(fn*1.02,1.0);}
+  if(sc==='opp'){S.mode='manual';S.chk=false;S.lsu=false;runG1(fn*1.001,1.0);g1.th=wrap(g2.th+Math.PI*0.9);}
+  if(sc==='load'){S.mode='semi';S.noise=0.02;S.PL=0.7;g2.f0=fn*(1+P.R*0.7);g2.Pm=0.7;runG1(fn*0.99,0.98);}
+  if(sc==='blackout'){Object.assign(g2,{run:false,f0:0,w:0,E:0,Pm:0,cb:false});S.PL=0.4;S.mode='auto';S.armed=true;}
+  $('log').innerHTML='';$('verd').style.borderColor='';$('verd').innerHTML='<b>Nicio cuplare încă</b><span class="small">Rezultatul fiecărei închideri a întrerupătorului apare aici: unghiul la contact, curentul de egalizare și verdictul.</span>';
+  log('Scenariu încărcat: '+$('sc').selectedOptions[0].text.replace(/^\d · /,''));
+  syncUI();
+}
+function log(m){const li=document.createElement('li');const t=document.createElement('time');t.textContent=S.t.toFixed(1)+' s';const s=document.createElement('span');s.textContent=m;li.append(t,s);$('log').prepend(li);while($('log').children.length>80)$('log').lastChild.remove()}
+
+/* ---------- simulation ---------- */
+function onBus(){return S.g.filter(g=>g.cb&&g.w>0.05)}
+function trip(g,why){if(!g.cb)return;g.cb=false;g.rp=0;g.ov=0;log('Declanșare '+name(g)+': '+why);if(S.unload===S.g.indexOf(g))S.unload=-1}
+const name=g=>'DG'+(S.g.indexOf(g)+1);
+function step(dt){
+  const s=S,fn=P.fn;s.t+=dt;
+  s.dPL+=(Math.random()-0.5)*s.noise*Math.sqrt(dt)*6;s.dPL*=1-dt*0.5;
+  let PL=Math.max(0,s.PL+s.dPL);
+  for(const [k,d] of Object.entries(s.hold)){const [i,q]=k.split(':');const g=s.g[+i];if(q==='f'&&g.run)g.f0+=d*P.servo*dt;if(q==='u')g.Eset=cl(g.Eset+d*P.avr*dt,0.8,1.15)}
+  const sg=s.g[s.sel];
+  if(s.pfEnd>s.t&&sg.run)sg.f0+=s.pf*P.servo*dt;
+  if(s.puEnd>s.t)sg.Eset=cl(sg.Eset+s.pu*P.avr*dt,0.8,1.15);
+  for(const g of s.g){
+    if(g.crank>0){g.crank-=dt;if(g.crank<=0){g.run=true;log(name(g)+' a pornit, excitația se amorsează')}}
+    let ref=g.run?cl((g.f0/fn-g.w)/P.R,-0.03,g.cb?1.15:0.3):(g.crank>0?0.25:-0.2);
+    g.Pm+=(ref-g.Pm)*dt/P.tg;
+    const Et=g.run&&g.w>0.85?g.Eset*Math.min(1,g.w):0.03*g.w;
+    g.E+=(Et-g.E)*dt/P.tv;
+  }
+  const on=onBus();let thb=0,Ub=0;const QL=PL*0.6;
+  for(const g of s.g){g.Pe=0;g.Q=0}
+  if(on.length===2){
+    const [a,b]=on,Um=(a.E+b.E)/2,K=a.E*Um/P.Xt*0.5+b.E*Um/P.Xt*0.5,d=wrap(a.th-b.th),cd=Math.cos(d/2),arg=PL/(2*K*Math.max(cd,1e-6));
+    if(cd<0.08||Math.abs(arg)>1){trip(s.sel===s.g.indexOf(b)?b:a,'pierderea sincronismului (alunecare de pol)');}
+    else{thb=wrap(b.th+d/2-Math.asin(arg));for(const g of on){g.Pe=K*Math.sin(wrap(g.th-thb));g.Q=(g.E-Um)/P.Xt*0.5+QL/2}Ub=Um}
+  }else if(on.length===1){const g=on[0];g.Pe=PL;g.Q=QL;thb=g.th;Ub=g.E}
+  const on2=onBus(),wm=on2.length?on2.reduce((x,g)=>x+g.w,0)/on2.length:0;
+  for(const g of s.g){
+    const Pd=on2.length===2&&g.cb?P.Ds*(g.w-wm):0;
+    g.w=Math.max(0,g.w+(g.Pm-g.Pe-Pd)/(2*P.H)*dt);
+    g.th=wrap(g.th+TAU*fn*(g.w-1)*dt);
+  }
+  s.thb=thb;s.Ub=on2.length?Ub:0;s.fb=wm*fn;
+  // load sharing unit (isochronous + equal kW)
+  if(s.lsu&&on2.length){
+    const tgt=on2.map(g=>g.Pe),tot=tgt.reduce((x,y)=>x+y,0);
+    on2.forEach((g,j)=>{let want=tot/on2.length;
+      if(s.unload>=0&&on2.length===2){want=S.g.indexOf(g)===s.unload?0.03:tot-0.03}
+      g.f0+=(0.6*(fn-s.fb)+(on2.length===2?2.2*(want-g.Pe):0))*dt});
+    if(s.unload>=0){const u=s.g[s.unload];if(u.cb&&on2.length===2&&u.Pe<0.06){u.cb=false;log(name(u)+' descărcat și deconectat (LSU)');s.unload=-1}}
+  }
+  // protections
+  for(const g of s.g){
+    if(g.cb&&on2.length===2&&g.Pe<-0.08){g.rp+=dt;if(g.rp>3)trip(g,'putere inversă (32), '+(g.Pe*100).toFixed(0)+' %')}else g.rp=0;
+    if(g.cb&&g.Pe>1.05){g.ov+=dt;if(g.ov>5){s.PL*=0.7;g.ov=0;log('Suprasarcină: deconectarea consumatorilor neesențiali, sarcina redusă la '+(s.PL*P.Pn).toFixed(0)+' kW')}}else g.ov=0;
+    if(g.cb&&!g.run&&on2.length===1&&g.w<0.85){g.cb=false;log('Sub-frecvență/sub-tensiune: '+name(g)+' deconectat — BLACKOUT')}
+  }
+  // breaker in motion
+  if(s.cmd&&s.t>=s.cmd.at){doClose(s.cmd);s.cmd=null}
+  if(s.armed)autoSync(dt);
+  if(s.t>=s.hnext){s.hnext=s.t+0.05;s.hist.push(diffMag());if(s.hist.length>240)s.hist.shift()}
+}
+function diffMag(){const g=S.g[S.sel];if(g.cb||S.Ub<0.05)return 0;const d=wrap(g.th-S.thb);return Math.hypot(g.E*Math.cos(d)-S.Ub,g.E*Math.sin(d))}
+function rel(){const g=S.g[S.sel],live=S.Ub>0.05,fg=g.w*P.fn;
+  return{g,live,fg,df:live?fg-S.fb:0,du:live?(g.E-S.Ub):0,d:live?deg(wrap(g.th-S.thb)):0}}
+function issueClose(src){
+  const r=rel(),g=r.g;if(g.cb||S.cmd||g.crank>0)return;
+  if(!g.run&&g.w<0.5){log('Închidere refuzată: '+name(g)+' nu este pornit');return}
+  if(src==='manual'&&S.chk&&r.live){
+    const okd=Math.abs(r.d)<=S.dwin,okf=Math.abs(r.df)<=Math.max(S.fset,0.1),oku=Math.abs(r.du)<=S.Umax;
+    if(!(okd&&okf&&oku)){log('Releul 25 a blocat închiderea: '+[!okd&&'δ = '+r.d.toFixed(0)+'°',!okf&&'Δf = '+r.df.toFixed(2)+' Hz',!oku&&'ΔU = '+(r.du*100).toFixed(1)+' %'].filter(Boolean).join(', '));return}
+  }
+  if(!r.live&&src!=='manual'&&!S.dbus)return;
+  S.cmd={i:S.sel,at:S.t+S.treal,src,mode:S.mode};
+  log('Comandă ÎNCHIDERE '+name(g)+' ('+({manual:'operator',auto:'sincronizator 25A',dead:'bară moartă'}[src])+')'+(r.live?', δ la comandă '+r.d.toFixed(1)+'°':''));
+}
+function doClose(c){
+  const g=S.g[c.i],live=S.Ub>0.05,fb=S.fb;
+  if(!live){g.cb=true;g.th=g.th;log(name(g)+' cuplat pe bara moartă — rețeaua navei realimentată');record(c,g,0,0,0,0,'Cuplare pe bară moartă',true);S.armed=false;S.syncT=0;return}
+  const d=wrap(g.th-S.thb),dm=Math.hypot(g.E*Math.cos(d)-S.Ub,g.E*Math.sin(d)),I=dm/(2*P.Xs),df=g.w*P.fn-fb,du=g.E-S.Ub,dd=deg(d);
+  g.cb=true;S.armed=false;S.syncT=0;
+  let v,ok=false;
+  if(Math.abs(dd)<=10&&Math.abs(du)<=0.05&&Math.abs(df)<=0.25){v='Sincronizare corectă';ok=true}
+  else if(I<1)v='Șoc moderat de curent și cuplu';
+  else if(I<3)v='Șoc sever — solicitare mare a cuplajului și a înfășurărilor';
+  else v='Cuplare în afara sincronismului — risc de avarie';
+  record(c,g,dd,df,du,I,v,ok);
+  log(name(g)+' cuplat: δ = '+dd.toFixed(1)+'°, I egal ≈ '+I.toFixed(2)+'·In — '+v);
+  if(I>=3)trip(g,'protecție maximală de curent după cuplare greșită');
+}
+function record(c,g,d,df,du,I,v,ok){S.last={d,df,du,I,v,ok,g:name(g)};S.shots.unshift({t:S.t,g:name(g),m:{manual:'manual',semi:'semiautomat',auto:'automat'}[c.mode],d,df,du,I,v});renderHist()}
+function autoSync(dt){
+  const s=S,g=s.g[s.sel],fn=P.fn;
+  if(g.cb){s.armed=false;return}
+  if(!g.run){if(s.mode==='auto'&&g.crank<=0&&g.w<0.2){g.crank=2;g.f0=fn*(0.975+Math.random()*0.02);g.Eset=0.96+Math.random()*0.06;log('PMS: pornire '+name(g)+' (cerere de putere)')}return}
+  if(g.E<0.6)return;
+  s.syncT+=dt;
+  if(s.syncT>120){s.armed=false;s.syncT=0;log('ALARMĂ: eșec de sincronizare (120 s) — '+name(g));syncUI();return}
+  const r=rel(),dead=s.Ub<0.2;
+  if(s.mode==='auto'&&s.t>=s.pnext){
+    s.pnext=s.t+1;
+    const ft=dead?fn:s.fb+(s.pos?s.fset*0.5:0.05),e=ft-r.fg;
+    if(Math.abs(e)>0.02){s.pf=Math.sign(e);s.pfEnd=s.t+cl(Math.abs(e)/P.XP,0.05,0.8)}
+    const eu=(dead?1:s.Ub)-g.E;
+    if(Math.abs(eu)>0.008){s.pu=Math.sign(eu);s.puEnd=s.t+cl(Math.abs(eu)/P.avr,0.05,0.8)}
+  }
+  if(dead){if(s.dbus&&Math.abs(r.fg-fn)<0.5&&Math.abs(g.E-1)<s.Umax&&!onBus().length)issueClose('dead');return}
+  if(s.Ub<0.8)return;
+  const okf=s.pos?(r.df>0&&r.df<=s.fset):Math.abs(r.df)<=s.fset,oku=Math.abs(r.du)<=s.Umax;
+  const pred=deg(wrap((r.d+360*r.df*s.tset)*Math.PI/180));
+  if(okf&&oku&&s.lastPred!==null){
+    if((r.df>0&&s.lastPred<0&&pred>=0&&pred<30)||(r.df<0&&s.lastPred>0&&pred<=0&&pred>-30))issueClose('auto');
+  }
+  s.lastPred=pred;
+}
+
+/* ---------- drawing ---------- */
+function prep(cv){const r=cv.getBoundingClientRect(),dp=devicePixelRatio||1,W=Math.round(r.width),H=Math.round(r.height);if(!W||!H)return null;
+  if(cv.width!==W*dp||cv.height!==H*dp){cv.width=W*dp;cv.height=H*dp}const x=cv.getContext('2d');x.setTransform(dp,0,0,dp,0,0);x.clearRect(0,0,W,H);return{x,W,H}}
+function gauge(id,o){
+  const c=prep($(id));if(!c)return;const{x,W,H}=c,cx=W/2,cy=H*0.68,R=Math.min(W/2-12,H*0.6);
+  x.fillStyle='#f6f6f1';x.beginPath();x.arc(cx,cy,R+6,Math.PI,0);x.lineTo(cx+R+6,H-4);x.lineTo(cx-R-6,H-4);x.fill();
+  const A=v=>Math.PI+cl((v-o.min)/(o.max-o.min),-0.02,1.02)*Math.PI;
+  if(o.zone){x.strokeStyle='rgba(29,138,75,.55)';x.lineWidth=6;x.beginPath();x.arc(cx,cy,R-4,A(o.zone[0]),A(o.zone[1]));x.stroke()}
+  x.strokeStyle='#15181a';x.fillStyle='#15181a';x.lineWidth=1.2;x.font='600 11px Barlow,sans-serif';x.textAlign='center';x.textBaseline='middle';
+  for(let i=0;i<=o.n*5;i++){const v=o.min+(o.max-o.min)*i/(o.n*5),a=A(v),L=i%5?6:11;
+    x.beginPath();x.moveTo(cx+Math.cos(a)*R,cy+Math.sin(a)*R);x.lineTo(cx+Math.cos(a)*(R-L),cy+Math.sin(a)*(R-L));x.stroke();
+    if(!(i%5)&&W>150){x.fillText(o.fmt?o.fmt(v):Math.round(v),cx+Math.cos(a)*(R-22),cy+Math.sin(a)*(R-22))}}
+  x.font='600 12px "Barlow Condensed",sans-serif';x.fillStyle='#4f5a60';x.fillText(o.label,cx,cy+14);
+  x.fillStyle='#15181a';x.font='700 16px "Barlow Condensed",sans-serif';x.fillText(o.text,cx,cy+29);
+  for(const [v,col] of o.needles){const a=A(v);x.strokeStyle=col;x.lineWidth=2.4;x.beginPath();x.moveTo(cx,cy);x.lineTo(cx+Math.cos(a)*(R-4),cy+Math.sin(a)*(R-4));x.stroke()}
+  x.fillStyle='#15181a';x.beginPath();x.arc(cx,cy,4,0,TAU);x.fill();
+}
+function synchro(){
+  const c=prep($('ssc'));if(!c)return;const{x,W,H}=c,cx=W/2,cy=H/2,R=Math.min(W,H)/2-6,r=rel(),g=r.g;
+  x.fillStyle='#f6f6f1';x.beginPath();x.arc(cx,cy,R,0,TAU);x.fill();
+  const win=(S.mode==='manual'?S.dwin:10)*Math.PI/180;
+  x.fillStyle='rgba(29,138,75,.28)';x.beginPath();x.moveTo(cx,cy);x.arc(cx,cy,R*0.92,-Math.PI/2-win,-Math.PI/2+win);x.fill();
+  x.strokeStyle='#15181a';x.lineWidth=1.3;
+  for(let i=0;i<72;i++){const a=i*TAU/72-Math.PI/2,L=i%6?7:14;x.beginPath();x.moveTo(cx+Math.cos(a)*R*0.92,cy+Math.sin(a)*R*0.92);x.lineTo(cx+Math.cos(a)*(R*0.92-L),cy+Math.sin(a)*(R*0.92-L));x.stroke()}
+  x.fillStyle='#15181a';x.textAlign='center';x.textBaseline='middle';
+  const fs=Math.max(13,R*0.11);x.font='700 '+fs+'px "Barlow Condensed",sans-serif';
+  x.fillStyle='#c62a2f';x.fillText('ÎNCET',cx-R*0.48,cy+R*0.05);x.fillText('REPEDE',cx+R*0.48,cy+R*0.05);
+  x.strokeStyle='#c62a2f';x.lineWidth=2.5;
+  x.beginPath();x.arc(cx,cy,R*0.62,-Math.PI/2-0.25,-Math.PI/2-0.85,true);x.stroke();arrowHead(x,cx,cy,R*0.62,-Math.PI/2-0.85,-1);
+  x.beginPath();x.arc(cx,cy,R*0.62,-Math.PI/2+0.25,-Math.PI/2+0.85);x.stroke();arrowHead(x,cx,cy,R*0.62,-Math.PI/2+0.85,1);
+  x.fillStyle='#15181a';x.font='600 '+Math.max(11,R*0.075)+'px Barlow,sans-serif';x.fillText('SINCRONOSCOP',cx,cy+R*0.5);
+  x.fillText(g.cb?'cuplat':(r.live?'Δf '+(r.df>=0?'+':'')+r.df.toFixed(2)+' Hz':'bară fără tensiune'),cx,cy+R*0.66);
+  if(r.live&&!g.cb&&r.df>0&&S.mode!=='manual'){const adv=-360*r.df*S.tset*Math.PI/180-Math.PI/2;x.strokeStyle='#e3a019';x.lineWidth=4;
+    x.beginPath();x.moveTo(cx+Math.cos(adv)*R*0.93,cy+Math.sin(adv)*R*0.93);x.lineTo(cx+Math.cos(adv)*R*0.74,cy+Math.sin(adv)*R*0.74);x.stroke()}
+  const ok=r.live&&g.E>0.5&&!g.cb,a=(g.cb?0:r.d)*Math.PI/180-Math.PI/2;
+  if(ok||g.cb){x.strokeStyle='#15181a';x.fillStyle='#15181a';x.lineWidth=5;x.lineCap='round';
+    x.beginPath();x.moveTo(cx-Math.cos(a)*R*0.18,cy-Math.sin(a)*R*0.18);x.lineTo(cx+Math.cos(a)*R*0.86,cy+Math.sin(a)*R*0.86);x.stroke();x.lineCap='butt'}
+  x.fillStyle='#9aa2a6';x.beginPath();x.arc(cx,cy,R*0.12,0,TAU);x.fill();x.fillStyle='#d9dcdc';x.beginPath();x.arc(cx,cy,R*0.05,0,TAU);x.fill();
+}
+function arrowHead(x,cx,cy,r,a,dir){const px=cx+Math.cos(a)*r,py=cy+Math.sin(a)*r,t=a+dir*Math.PI/2;x.fillStyle='#c62a2f';x.beginPath();
+  x.moveTo(px+Math.cos(t)*9,py+Math.sin(t)*9);x.lineTo(px+Math.cos(t+2.4)*7,py+Math.sin(t+2.4)*7);x.lineTo(px+Math.cos(t-2.4)*7,py+Math.sin(t-2.4)*7);x.fill()}
+function lamps(){
+  const r=rel(),g=r.g,act=r.live&&!g.cb&&g.E>0.3,d=r.d*Math.PI/180;
+  const offs=S.lamps==='dark'?[0,0,0]:[0,-TAU/3,TAU/3];
+  offs.forEach((o,i)=>{let b=0;if(act){const m=Math.hypot(g.E*Math.cos(d+o)-S.Ub,g.E*Math.sin(d+o))/2;b=cl((m-0.25)/0.75,0,1)**1.5}
+    const el=$('L'+(i+1));el.style.background=`rgb(${58+197*b|0},${42+190*b|0},${16+110*b|0})`;el.style.boxShadow=b>0.05?`0 0 ${8+26*b}px rgba(255,210,110,${0.9*b}),inset 0 -4px 8px rgba(0,0,0,.25)`:'inset 0 -4px 8px rgba(0,0,0,.5)'});
+  $('lampTxt').textContent=S.lamps==='dark'?'Montaj la stingere: cuplați când lămpile sunt stinse':'Lumini rotitoare: sensul rotirii arată REPEDE/ÎNCET';
+}
+function osc(){
+  const c=prep($('osc'));if(!c)return;const{x,W,H}=c,r=rel(),g=r.g,h1=H*0.62,fn=P.fn;
+  x.strokeStyle='rgba(255,255,255,.08)';x.lineWidth=1;
+  for(let i=1;i<8;i++){x.beginPath();x.moveTo(i*W/8,0);x.lineTo(i*W/8,h1);x.stroke()}
+  x.beginPath();x.moveTo(0,h1/2);x.lineTo(W,h1/2);x.moveTo(0,h1);x.lineTo(W,h1);x.stroke();
+  const A=h1*0.2,T=2/fn,wt=TAU*fn*S.t;
+  const tr=(f,col)=>{x.strokeStyle=col;x.lineWidth=2;x.beginPath();for(let i=0;i<=W;i+=2){const y=h1/2-A*f(i/W*T);i?x.lineTo(i,y):x.moveTo(i,y)}x.stroke()};
+  const ug=t=>g.E*Math.sin(wt+TAU*fn*g.w*t+g.th), ub=t=>S.Ub*Math.sin(wt+TAU*S.fb*t+S.thb);
+  if(S.Ub>0.02)tr(ub,'#7fb7d6');if(g.E>0.02)tr(ug,'#e3a019');if(!g.cb&&S.Ub>0.02&&g.E>0.02)tr(t=>ug(t)-ub(t),'#ff5a5f');
+  x.fillStyle='rgba(255,255,255,.6)';x.font='12px Barlow,sans-serif';x.textAlign='left';x.fillText('2 perioade, '+(T*1000).toFixed(0)+' ms',8,14);
+  const h2=H-h1-8,y0=H-4,hs=S.hist,n=240;
+  x.fillStyle='rgba(255,90,95,.25)';x.strokeStyle='#ff5a5f';x.lineWidth=1.6;x.beginPath();x.moveTo(W,y0);
+  for(let i=hs.length-1;i>=0;i--){const px=W-(hs.length-1-i)*W/n;x.lineTo(px,y0-hs[i]/2*h2)}
+  x.lineTo(W-(hs.length-1)*W/n,y0);x.fill();
+  x.beginPath();for(let i=hs.length-1;i>=0;i--){const px=W-(hs.length-1-i)*W/n,y=y0-hs[i]/2*h2;i===hs.length-1?x.moveTo(px,y):x.lineTo(px,y)}x.stroke();
+  x.fillStyle='rgba(255,255,255,.6)';x.fillText('U_b: 0 … 2U',8,h1+16);
+}
+function mimic(){
+  const [a,b]=S.g,live=S.Ub>0.2,bc=live?'var(--red)':'var(--mute)';
+  const br=(g,xx)=>{const cl=g.cb;return `<rect x="${xx-14}" y="86" width="28" height="28" rx="3" fill="${cl?'var(--red)':'var(--green)'}"/>
+   <line x1="${xx}" y1="60" x2="${xx}" y2="86" stroke="${bc}" stroke-width="3"/><line x1="${xx}" y1="114" x2="${xx}" y2="140" stroke="var(--ink)" stroke-width="3"/>
+   <text x="${xx+20}" y="105" font-size="12" fill="var(--ink)">${cl?'închis':'deschis'}</text>
+   <circle cx="${xx}" cy="166" r="26" fill="var(--face)" stroke="var(--ink)" stroke-width="2.5"/><text x="${xx}" y="171" text-anchor="middle" font-size="15" font-weight="700" fill="#15181a">G${S.g.indexOf(g)+1}</text>
+   <text x="${xx+34}" y="160" font-size="12" fill="var(--ink)">${g.crank>0?'pornire…':g.run?(g.w*P.fn).toFixed(2)+' Hz':'oprit'}</text>
+   <text x="${xx+34}" y="176" font-size="12" fill="var(--ink)">${g.cb?(g.Pe*P.Pn).toFixed(0)+' kW':''}</text>`};
+  $('mim').innerHTML=`<line x1="20" y1="60" x2="400" y2="60" stroke="${bc}" stroke-width="6"/>
+   <text x="22" y="48" font-size="13" fill="var(--ink)" font-weight="600">Bara principală ${live?(S.Ub*P.Un).toFixed(0)+' V · '+S.fb.toFixed(2)+' Hz':'— fără tensiune'}</text>
+   <line x1="300" y1="60" x2="300" y2="22" stroke="${bc}" stroke-width="3"/><path d="M292 24 L300 8 L308 24Z" fill="${bc}"/>
+   <text x="312" y="22" font-size="12" fill="var(--ink)">Sarcină ${live?(Math.max(0,S.PL+S.dPL)*P.Pn).toFixed(0):0} kW</text>${br(a,90)}${br(b,240)}`;
+}
+function renderHist(){const t=$('hist');if(!S.shots.length){t.innerHTML='<tr><td colspan="8" style="text-align:left">Nicio cuplare.</td></tr>';return}
+  t.innerHTML=S.shots.slice(0,30).map(s=>`<tr><td>${s.t.toFixed(1)}</td><td>${s.g}</td><td>${s.m}</td><td>${s.d.toFixed(1)}°</td><td>${s.df.toFixed(3)}</td><td>${(s.du*100).toFixed(1)}</td><td>${s.I.toFixed(2)}</td><td>${s.v}</td></tr>`).join('')}
+
+function render(){
+  const r=rel(),g=r.g,fn=P.fn,Un=P.Un;
+  gauge('mVb',{min:0,max:Un*1.25,n:5,label:'V bară',text:(S.Ub*Un).toFixed(0)+' V',needles:[[S.Ub*Un,'#15181a']],zone:[Un*0.95,Un*1.05]});
+  gauge('mVg',{min:0,max:Un*1.25,n:5,label:'V '+name(g),text:(g.E*Un).toFixed(0)+' V',needles:[[g.E*Un,'#15181a']],zone:[Un*0.95,Un*1.05]});
+  gauge('mFb',{min:fn-5,max:fn+5,n:5,label:'Hz bară',text:S.fb.toFixed(2)+' Hz',needles:[[S.Ub>0.05?S.fb:fn-5,'#15181a']],zone:[fn-0.5,fn+0.5]});
+  gauge('mFg',{min:fn-5,max:fn+5,n:5,label:'Hz '+name(g),text:r.fg.toFixed(2)+' Hz',needles:[[g.E>0.05?r.fg:fn-5,'#15181a']],zone:[fn-0.5,fn+0.5]});
+  S.g.forEach((G,i)=>gauge('mP'+(i+1),{min:-100,max:600,n:7,label:'kW DG'+(i+1),text:(G.Pe*P.Pn).toFixed(0)+' kW · '+(G.Q*P.Pn).toFixed(0)+' kvar',needles:[[G.Pe*P.Pn,'#15181a']],fmt:v=>v%200?'':v}));
+  synchro();lamps();osc();mimic();
+  const set=(id,t,ok)=>{const e=$(id);e.textContent=t;e.className=ok===undefined?'':ok?'ok':'bad'};
+  if(r.live&&!g.cb&&g.E>0.3){
+    set('rDf',(r.df>=0?'+':'')+r.df.toFixed(3)+' Hz',S.pos?(r.df>0&&r.df<=S.fset):Math.abs(r.df)<=S.fset);
+    set('rDu',(r.du>=0?'+':'')+(r.du*100).toFixed(1)+' %',Math.abs(r.du)<=S.Umax);
+    set('rDd',r.d.toFixed(1)+'°',Math.abs(r.d)<=10);
+    set('rUb',(diffMag()*Un).toFixed(0)+' V');
+    set('rTb',Math.abs(r.df)>0.005?(1/Math.abs(r.df)).toFixed(1)+' s':'> 200 s');
+    set('rAdv',(360*Math.abs(r.df)*S.tset).toFixed(1)+'°');
+  }else['rDf','rDu','rDd','rUb','rTb','rAdv'].forEach(i=>set(i,g.cb?'cuplat':'—'));
+  const v=$('verd');
+  if(S.last){const l=S.last;v.style.borderColor=l.ok?'var(--green)':l.I<1?'var(--amber)':'var(--red)';
+    v.innerHTML='';const b=document.createElement('b');b.textContent=l.g+': '+l.v;const sp=document.createElement('span');sp.className='small';sp.style.color='#4f5a60';
+    sp.textContent=`δ la contact ${l.d.toFixed(1)}° · Δf ${l.df.toFixed(3)} Hz · ΔU ${(l.du*100).toFixed(1)} % · curent de egalizare ≈ ${l.I.toFixed(2)}·In`;v.append(b,sp)}
+  const st=$('armB');st.textContent=S.armed?(S.mode==='auto'?'Sincronizator activ — oprește':'Permisiune activă — oprește'):(S.mode==='manual'?'Închide întrerupătorul (manual)':S.mode==='semi'?'Permite închiderea automată':'Pornește sincronizarea automată');
+  st.classList.toggle('arm',S.armed);
+  S.g.forEach((G,i)=>{const cb=$('cb'+i);cb.textContent=G.cb?'Deschide întrerupătorul':'Închide întrerupătorul';cb.className=G.cb?'cbOn':'cbOff';
+    $('st'+i).textContent=G.crank>0?'pornire':G.run?(G.cb?'în paralel':'în gol'):'oprit';$('run'+i).textContent=G.run||G.crank>0?'STOP motor':'START motor'});
+  $('ssT').textContent='Sincronoscop — '+name(g)+' față de bară';
+}
+/* ---------- UI ---------- */
+$('gens').innerHTML=[0,1].map(i=>`<div class="gen" style="margin-top:${i?8:0}px"><h3>DG${i+1} · 500 kW <span class="tag" id="st${i}"></span></h3>
+ <div class="row"><button id="run${i}"></button><button id="ul${i}" title="LSU descarcă generatorul apoi deschide întrerupătorul">Descarcă și deconectează</button></div>
+ <div class="row"><div class="l">Turație — servomotor regulator</div><button data-hold="${i}:f:-1">▼ SCADE</button><button data-hold="${i}:f:1">▲ CREȘTE</button></div>
+ <div class="row"><div class="l">Tensiune — referință AVR</div><button data-hold="${i}:u:-1">▼ U −</button><button data-hold="${i}:u:1">▲ U +</button></div>
+ <button id="cb${i}"></button></div>`).join('');
+for(const b of document.querySelectorAll('[data-hold]')){
+  const k=b.dataset.hold.split(':'),key=k[0]+':'+k[1],dir=+k[2];
+  const on=e=>{e.preventDefault();S.hold[key]=dir;b.classList.add('on')},off=()=>{delete S.hold[key];b.classList.remove('on')};
+  b.addEventListener('pointerdown',on);['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,off));
+  b.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter'){on(e)}});b.addEventListener('keyup',off);b.addEventListener('blur',off);
+}
+[0,1].forEach(i=>{
+  $('run'+i).onclick=()=>{const g=S.g[i];if(g.run||g.crank>0){g.run=false;g.crank=0;g.f0=0;log('STOP motor DG'+(i+1))}else{g.crank=2;g.f0=P.fn*(0.975+Math.random()*0.02);g.Eset=0.96+Math.random()*0.06;log('START motor DG'+(i+1))}};
+  $('cb'+i).onclick=()=>{const g=S.g[i];if(g.cb){g.cb=false;log('Operator: deschidere întrerupător DG'+(i+1))}else{const old=S.sel;S.sel=i;issueClose('manual');if(!S.cmd)S.sel=old;syncUI()}};
+  $('ul'+i).onclick=()=>{if(!S.g[i].cb)return;if(onBus().length<2){log('Descărcare refuzată: DG'+(i+1)+' este singur pe bară');return}if(!S.lsu){S.lsu=true;$('lsu').checked=true}S.unload=i;log('LSU: descărcare DG'+(i+1))};
+  $('sel'+i).onclick=()=>{if(S.cmd)return;S.sel=i;S.armed=false;S.lastPred=null;S.hist=[];syncUI()};
+});
+for(const b of document.querySelectorAll('[data-mode]'))b.onclick=()=>{S.mode=b.dataset.mode;S.armed=false;S.lastPred=null;syncUI()};
+$('armB').onclick=()=>{if(S.mode==='manual'){issueClose('manual');return}S.armed=!S.armed;S.syncT=0;S.lastPred=null;log(S.armed?(S.mode==='auto'?'Sincronizator automat activat pentru ':'Permisiune de închidere semiautomată pentru ')+name(S.g[S.sel]):'Sincronizare oprită')};
+const bind=(id,k,f,unit)=>{const e=$(id);e.oninput=()=>{S[k]=+e.value;$(id+'O').textContent=f(+e.value)}};
+bind('fset','fset',v=>v.toFixed(2)+' Hz');bind('umax','Umax',v=>'±'+(v*100).toFixed(1)+' %');bind('dwin','dwin',v=>'±'+v+'°');
+bind('tset','tset',v=>(v*1000).toFixed(0)+' ms');bind('treal','treal',v=>(v*1000).toFixed(0)+' ms');
+$('pl').oninput=e=>{S.PL=+e.target.value;$('plO').textContent=(S.PL*P.Pn).toFixed(0)+' kW'};
+$('lsu').onchange=e=>{S.lsu=e.target.checked;log('LSU '+(S.lsu?'activat':'dezactivat — partajare prin statism'))};
+$('pos').onchange=e=>S.pos=e.target.checked;$('chk').onchange=e=>S.chk=e.target.checked;$('dbus').onchange=e=>S.dbus=e.target.checked;
+$('lm').onchange=e=>S.lamps=e.target.value;
+function syncUI(){
+  for(const b of document.querySelectorAll('[data-mode]'))b.setAttribute('aria-pressed',b.dataset.mode===S.mode);
+  [0,1].forEach(i=>$('sel'+i).setAttribute('aria-pressed',S.sel===i));[0,1].forEach(i=>$('sel'+i).classList.toggle('arm',S.sel===i));
+  const f=(id,v,txt)=>{$(id).value=v;$(id+'O').textContent=txt};
+  f('fset',S.fset,S.fset.toFixed(2)+' Hz');f('umax',S.Umax,'±'+(S.Umax*100).toFixed(1)+' %');f('dwin',S.dwin,'±'+S.dwin+'°');
+  f('tset',S.tset,(S.tset*1000).toFixed(0)+' ms');f('treal',S.treal,(S.treal*1000).toFixed(0)+' ms');f('pl',S.PL,(S.PL*P.Pn).toFixed(0)+' kW');
+  $('lsu').checked=S.lsu;$('pos').checked=S.pos;$('chk').checked=S.chk;$('dbus').checked=S.dbus;$('lm').value=S.lamps;renderHist();
+}
+$('sc').onchange=e=>load(e.target.value);$('rst').onclick=()=>load(scen);
+$('spd').onchange=e=>speed=+e.target.value;
+$('net').onchange=e=>{const v=+e.target.value;P.fn=v;P.Un=v===60?440:400;load(scen)};
+load('normal');
+let last=performance.now();
+function loop(now){let el=Math.min(0.1,(now-last)/1000)*speed;last=now;
+  const n=Math.ceil(el/0.001);for(let i=0;i<n;i++)step(el/n);
+  render();requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
