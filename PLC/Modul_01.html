@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PLC LAB — Modul 01 · Intrări digitale</title>
+<script>try{var t=JSON.parse(localStorage.getItem('plclab_theme'));if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="stylesheet" href="assets/plclab.css">
+</head>
+<body>
+<noscript>Acest curs interactiv are nevoie de JavaScript.</noscript>
+<script src="assets/plclab.js"></script>
+<script src="assets/schema.js"></script>
+<script>
+(function(){
+'use strict';
+const K=SCH;
+const CH=[{addr:'I0.0',name:'START',dev:'Buton NO',type:'NO',kind:'contact'},{addr:'I0.1',name:'STOP',dev:'Buton NC',type:'NC',kind:'contact'},{addr:'I0.2',name:'Senzor inductiv',dev:'PNP, 3 fire',type:'NO',kind:'sensor'},{addr:'I0.3',name:'Limitator cursă',dev:'Contact NO',type:'NO',kind:'contact'}];
+const RAW=[0,1,0,1,0,1,1,1,1,1,1,1,1,1,1,1];
+const st={lesson:0,act:false,contact:'NO',sensor:'PNP',common:'0V',power:true,fault:'none',sel:0,chan:[false,false,false,false],deb:20,step:0,play:false,probe:'di'};
+let timer=null;
+
+function filtered(){const n=st.deb/10;let last=0,run=0,cand=0;return RAW.map(v=>{if(n===0){last=v;return last}if(v!==last){if(v===cand)run++;else{cand=v;run=1}if(run>=n){last=v;run=0}}else{cand=v;run=0}return last})}
+function cfg(){
+  let kind='contact',contact=st.contact,sensor=st.sensor,act=st.act,common=st.common,addr='I0.0';
+  if(st.lesson===2)kind='sensor';
+  if(st.lesson===0){contact='NO';common='0V'}
+  if(st.lesson===3){const c=CH[st.sel];kind=c.kind;contact=c.type;sensor='PNP';act=st.chan[st.sel];common='0V';addr=c.addr}
+  if(st.lesson===4){kind='contact';contact='NO';act=!!RAW[st.step];common='0V'}
+  if(st.lesson===5){kind='contact';contact='NO';common='0V'}
+  return{kind,contact,sensor,act,common,addr};
+}
+function calc(){
+  const c=cfg();
+  const closed=c.kind==='sensor'?c.act:(c.contact==='NO'?c.act:!c.act);
+  let ok=c.kind==='sensor'?((c.sensor==='PNP'&&c.common==='0V')||(c.sensor==='NPN'&&c.common==='+24V')):c.common==='0V';
+  if(st.lesson===3||st.lesson===4)ok=true;
+  const fault=(st.lesson===1||st.lesson===5)?st.fault:'none';
+  let cur=st.power&&ok&&closed;
+  if(fault==='signal'||fault==='common')cur=false;
+  if(fault==='short24')cur=st.power;
+  if(fault==='short0')cur=false;
+  const bit=st.lesson===4?filtered()[st.step]:(cur?1:0);
+  let v='0 V';
+  if(!st.power)v='0 V';
+  else if(fault==='signal')v='flotant';
+  else if(fault==='short0')v='0 V';
+  else if(fault==='short24')v='24 V';
+  else if(c.kind==='sensor'&&c.sensor==='NPN')v=closed?'≈ 0 V':'≈ 24 V';
+  else if(closed)v='24 V';
+  else if(c.kind==='sensor')v='flotant';
+  return {...c,closed,ok,cur,bit,v,fault};
+}
+function probeV(x){
+  if(!st.power)return '0 V';
+  if(st.probe==='plus')return '24 V';
+  if(st.probe==='com')return x.fault==='common'?'COM deconectat':'0 V';
+  if(st.probe==='after')return x.closed?'24 V':'0 V';
+  return x.v;
+}
+
+/* ---------- Schema: un canal ---------- */
+function schemaOne(x){
+  const P=st.power,sup=P?'sup':'',on=x.cur?'on':'',ret=x.cur?'ret':'';
+  const LR=78,MR=330,DIy=150,MX=610;
+  let s=K.supply(24,150,P,'SURSĂ');
+  s+=K.t(24,LR-10,'L+ · +24 V','t-sup')+K.t(24,MR+24,'M · 0 V','t-ret');
+  s+=K.w([[78,150],[78,LR]],sup)+K.w([[78,246],[78,MR]],ret);
+  // modul DI
+  s+=K.box(MX,46,224,316,'mod',12);
+  s+=K.t(MX+16,70,'MODUL DE INTRĂRI','t-s')+K.t(MX+16,90,'DI 24 V DC','t-h');
+  s+=`<circle cx="${MX+196}" cy="76" r="9" class="ledc ${x.bit?'on':''}"/>`+K.t(MX+196,102,'LED','t-s','middle');
+  // circuit intern: rezistor + LED optocuplor
+  const ix=MX+70;
+  s+=K.w([[MX,DIy],[ix,DIy],[ix,DIy+20]],on)+`<rect x="${ix-9}" y="${DIy+20}" width="18" height="36" rx="3" class="box" style="fill:var(--panel)"/>`;
+  s+=K.w([[ix,DIy+56],[ix,DIy+76]],on)+`<path class="sym thin ${x.cur?'on':''}" d="M${ix-10} ${DIy+76}H${ix+10}L${ix} ${DIy+93}Z" style="fill:var(--panel)"/><path class="sym thin" d="M${ix-10} ${DIy+93}H${ix+10}"/>`;
+  s+=`<path d="M${ix+16} ${DIy+78}l12 -8M${ix+16} ${DIy+88}l12 -8" stroke="${x.cur?'var(--on)':'var(--dev-line)'}" stroke-width="1.6"/>`;
+  s+=K.w([[ix,DIy+93],[ix,MR],[MX,MR]],ret);
+  s+=K.t(ix+36,DIy+84,'optocuplor','t-s');
+  s+=`<rect x="${MX+92}" y="${DIy+102}" width="124" height="52" rx="8" fill="var(--sunken)" stroke="var(--line2)"/>`+K.t(MX+104,DIy+122,'IMAGINE PROCES','t-s')+`<text class="t-mono ${x.bit?'t-on':''}" x="${MX+104}" y="${DIy+144}" style="font-size:17px">%${x.addr} = ${x.bit}</text>`;
+  s+=K.term(MX,DIy,x.bit?'on':'')+K.t(MX+12,DIy-10,'%'+x.addr,'t-mono');
+  s+=K.term(MX,MR,x.common==='+24V'?'sup':'')+K.t(MX+12,MR-10,'1M (COM)','t-s');
+  if(x.kind!=='sensor'){
+    // contact
+    const cx=260,cw=170;
+    s+=K.w([[78,LR],[cx,LR]],sup);
+    s+=K.hit('toggle','Acționează contactul',K.box(cx-6,LR-46,cw+12,92,'')+K.t(cx+cw/2,LR-26,`CONTACT ${x.contact}`,'t-b','middle')+K.contact(cx,LR,cw,x.closed,{nc:x.contact==='NC',on:x.cur,lcls:sup,rcls:x.closed&&P?(x.cur?'on':'sup'):''})+K.t(cx+cw/2,LR+32,x.closed?'închis · clic pentru a comuta':'deschis · clic pentru a comuta','t-s','middle'));
+    const sig=x.closed&&P?(x.cur?'on':'sup'):'';
+    if(x.fault==='signal'){s+=K.w([[cx+cw,LR],[520,LR]],sig)+K.w([[536,LR],[560,LR],[560,DIy],[MX,DIy]],'')+K.xmark(528,LR)+K.pill(486,LR-24,'FIR RUPT','bad')}
+    else s+=K.w([[cx+cw,LR],[560,LR],[560,DIy],[MX,DIy]],x.fault==='short0'?'':(x.fault==='short24'&&P?'on':sig));
+    s+=K.w([[78,MR],[MX,MR]],x.fault==='common'?'':ret);
+    if(x.fault==='common'){s+=K.xmark(440,MR)+K.pill(400,MR-24,'COM ÎNTRERUPT','bad')}
+    if(x.fault==='short24'){s+=K.w([[540,LR],[540,DIy-22],[MX-20,DIy-22],[MX-20,DIy]],'brk')+K.pill(460,DIy-36,'DI LEGAT LA +24 V','bad')}
+    if(x.fault==='short0'){s+=K.w([[MX-24,DIy],[MX-24,MR]],'brk')+K.pill(450,250,'DI LEGAT LA 0 V','bad')}
+    if(st.lesson===5){
+      s+=K.probe(110,LR,'plus',st.probe==='plus','L+')+K.probe(cx+cw+30,LR,'after',st.probe==='after','după contact')+K.probe(578,DIy,'di',st.probe==='di','DI')+K.probe(MX-40,MR,'com',st.probe==='com','COM');
+      s+=K.meter(270,212,200,probeV(x),'VOLTMETRU · față de M');
+    }
+  }else{
+    // senzor 3 fire
+    const sx=250,sy=170,sw=170,sh=110;
+    s+=K.w([[78,LR],[sx+30,LR],[sx+30,sy]],sup);
+    s+=K.w([[sx+30,sy+sh],[sx+30,MR]],P?'ret':'');
+    s+=K.hit('toggle','Simulează detectarea unui obiect',K.box(sx,sy,sw,sh,x.act?'on':'')+K.t(sx+16,sy+24,'SENZOR 3 FIRE','t-s')+K.t(sx+16,sy+46,`${x.sensor} · ${x.act?'DETECTAT':'LIBER'}`,'t-b')+`<circle cx="${sx+sw-34}" cy="${sy+70}" r="14" class="ledc ${x.act?'on':''}" style="${x.act?'fill:var(--supply)':''}"/>`+K.t(sx+16,sy+92,'clic = obiect în față','t-s'));
+    s+=K.t(sx+40,sy-8,'maro (BN) +','t-s')+K.t(sx+40,sy+sh+18,'albastru (BU) 0 V','t-s');
+    s+=K.w([[sx+sw,sy+50],[560,sy+50],[560,DIy],[MX,DIy]],x.cur?'on':(x.closed&&P&&x.sensor==='PNP'?'sup':''))+K.t(sx+sw+12,sy+42,'negru (BK) · OUT','t-s');
+    if(x.common==='0V')s+=K.w([[78,MR],[MX,MR]],x.cur?'ret':'');
+    else{s+=K.w([[78,MR],[sx+30,MR]],P?'ret':'')+K.w([[MX,MR],[580,MR],[580,LR],[sx+30,LR]],sup)+K.t(590,MR-48,'COM = +24 V','t-sup')}
+    if(!x.ok)s+=K.pill(440,MR-44,'COM INCOMPATIBIL','bad');
+  }
+  if(!P)s+=K.pill(150,MR+30,'SURSA ESTE OPRITĂ','warn');
+  return K.svg(860,380,s,`Circuit de intrare: ${x.kind==='sensor'?'senzor '+x.sensor:'contact '+x.contact}, intrarea %${x.addr} = ${x.bit}`);
+}
+
+/* ---------- Schema: patru canale ---------- */
+function schemaFour(){
+  let s='';const MX=600,top=70,dy=74;
+  s+=K.t(30,40,'L+ · +24 V','t-sup')+K.w([[60,48],[60,top+3*dy+20]],'sup');
+  s+=K.box(MX,30,230,top+3*dy+60,'mod',12)+K.t(MX+16,54,'MODUL DI · 4 canale','t-b');
+  CH.forEach((c,i)=>{
+    const y=top+i*dy+22,a=st.chan[i],bit=c.type==='NC'?!a:a,sel=i===st.sel;
+    const closed=c.type==='NC'?!a:a;
+    s+=K.node(60,y,'sup')+K.w([[60,y],[180,y]],'sup');
+    let dev='';
+    if(c.kind==='sensor')dev=K.box(184,y-24,150,48,a?'on':'')+K.t(198,y-4,'PNP','t-b')+K.t(198,y+13,a?'obiect detectat':'liber','t-s')+`<circle cx="312" cy="${y}" r="9" class="ledc" style="${a?'fill:var(--supply)':''}"/>`;
+    else dev=K.box(184,y-30,150,58,sel?'':'')+K.contact(190,y,138,closed,{nc:c.type==='NC',on:bit,lcls:'sup',rcls:closed?'on':''});
+    s+=K.hit('ch:'+i,`Acționează ${c.name}`,`<rect x="176" y="${y-34}" width="166" height="66" rx="10" fill="${sel?'var(--accent-soft)':'transparent'}" stroke="${sel?'var(--accent)':'transparent'}" stroke-width="1.5"/>`+dev);
+    s+=K.t(350,y-22,c.name,'t-b')+K.t(350,y-8,c.dev,'t-s');
+    s+=K.w([[334,y],[MX,y]],bit?'on':'');
+    s+=K.term(MX,y,bit?'on':'')+`<text class="t-mono ${bit?'t-on':''}" x="${MX+18}" y="${y+5}">%${c.addr}</text><circle cx="${MX+120}" cy="${y}" r="8" class="ledc ${bit?'on':''}"/><text class="t-mono ${bit?'t-on':''}" x="${MX+144}" y="${y+5}">= ${+bit}</text>`;
+  });
+  const yc=top+3*dy+70;
+  s+=K.term(MX,yc,'ret')+K.t(MX+16,yc+5,'1M (COM) → 0 V','t-s')+K.w([[MX,yc],[60,yc]],'ret')+K.t(30,yc+24,'M · 0 V','t-ret');
+  return K.svg(860,yc+40,s,'Patru dispozitive conectate la intrările I0.0–I0.3');
+}
+
+/* ---------- Diagramă filtru ---------- */
+function timeline(){
+  const f=filtered(),N=RAW.length,x0=150,W=840,cw=(W-x0-20)/N;
+  let s='';
+  for(let i=0;i<=N;i++){const x=x0+i*cw;s+=`<line x1="${x}" y1="20" x2="${x}" y2="190" stroke="var(--grid)"/>`;if(i<N&&i%2===0)s+=K.t(x+cw/2,206,`${i*10} ms`,'t-s','middle')}
+  const row=(vals,y,label,sub)=>{
+    let d='',fill='';vals.forEach((v,i)=>{const xx=x0+i*cw,yy=v?y:y+44;d+=(i?`L${xx} ${yy}`:`M${xx} ${yy}`)+`L${xx+cw} ${yy}`;if(v)fill+=`M${xx} ${y+44}V${y}H${xx+cw}V${y+44}Z`});
+    return K.t(16,y+20,label,'t-b')+K.t(16,y+38,sub,'t-s')+`<path d="${fill}" fill="var(--on-soft)"/><path d="${d}" fill="none" stroke="var(--on)" stroke-width="2.5"/>`;
+  };
+  s+=row(RAW,30,'Contact brut','cu vibrații');
+  s+=row(f,120,'După filtru',`${st.deb} ms`);
+  const cx=x0+st.step*cw;
+  s+=`<rect x="${cx}" y="18" width="${cw}" height="176" fill="var(--warn)" opacity=".14"/><line x1="${cx+cw/2}" y1="16" x2="${cx+cw/2}" y2="196" stroke="var(--warn)" stroke-width="2" stroke-dasharray="4 3"/>`;
+  return K.svg(W,216,s,'Semnal brut și semnal filtrat în timp');
+}
+
+/* ---------- Lecții ---------- */
+const lessons=[
+  {nav:'Circuitul unei intrări',sub:'NO · +24 V · DI',kicker:'Noțiuni de bază',title:'Cum vede un PLC un semnal digital?',lead:'Închide circuitul și observă cum un contact transformă o tensiune de 24 V într-o stare logică 1.',tag:'DI · 24 V DC · sink',
+   thTitle:'Circuitul de intrare are nevoie de o cale completă pentru curent',
+   theory:['La un modul de intrare de tip sink (COM legat la 0 V), apăsarea butonului NO aplică +24 V pe borna I0.0. Curentul trece prin LED-ul optocuplorului și se întoarce prin COM la sursă.','Electronica de intrare transformă acest curent într-un bit în imaginea de proces: 0 sau 1. LED-ul de pe modul arată starea recunoscută.'],
+   steps:['Apasă butonul desenat în schemă sau folosește comanda din dreapta.','Urmărește traseul colorat: portocaliu = +24 V, verde = curent spre intrare, albastru = retur.','Oprește sursa și observă ce se întâmplă cu I0.0.'],
+   q:'Ce reprezintă I0.0 = 1 în această schemă?',a:['Butonul este neapărat defect','Intrarea detectează un circuit alimentat corect','PLC-ul trimite 24 V către motor'],ok:1,why:'I0.0 este o intrare; starea 1 înseamnă că modulul detectează curent prin circuitul de intrare.'},
+  {nav:'Contacte NO și NC',sub:'Normal deschis / închis',kicker:'Contacte',title:'NO și NC: aceeași intrare, comportament diferit',lead:'Compară contactul normal deschis cu cel normal închis și simulează ruperea conductorului.',tag:'NO · NC',
+   thTitle:'„Normal” descrie poziția neacționată a contactului',
+   theory:['NO (Normally Open) este deschis în repaus și se închide la acționare. NC (Normally Closed) este închis în repaus și se deschide la acționare.','Un circuit NC permite sesizarea pierderii continuității: un fir rupt arată la fel ca o apăsare. Aceasta nu înlocuiește însă o arhitectură de siguranță certificată.'],
+   steps:['Selectează NO, apoi NC, fără să acționezi contactul.','Acționează fiecare contact și compară biții.','Activează defectul „Fir de semnal întrerupt” și compară cu apăsarea pe NC.'],
+   q:'Un contact NC neacționat și alimentat corect produce:',a:['I0.0 = 1','I0.0 = 0','Întotdeauna o alarmă de scurtcircuit'],ok:0,why:'NC este închis în repaus, deci curentul ajunge la intrare.'},
+  {nav:'Senzori PNP și NPN',sub:'Sourcing / sinking',kicker:'Senzori electronici',title:'Senzori PNP și NPN: unde circulă curentul?',lead:'Schimbă tipul de senzor și legătura COM a modulului. Găsește perechea compatibilă.',tag:'3 fire · BN / BU / BK',
+   thTitle:'PNP și NPN cer tipuri complementare de intrări',
+   theory:['Un senzor PNP (sourcing) aplică aproximativ +24 V pe ieșire când detectează; se folosește cu intrare sink, COM = 0 V. Un senzor NPN (sinking) leagă ieșirea la 0 V la detectare; se folosește cu intrare source, COM = +24 V.','Codul uzual de culori pentru senzorii cu trei fire: maro = +24 V, albastru = 0 V, negru = semnal.'],
+   steps:['Alege PNP cu COM = 0 V și detectează obiectul.','Alege NPN cu COM = +24 V: semnalul se activează când DI ajunge la 0 V.','Creează intenționat o incompatibilitate PNP cu COM = +24 V.'],
+   q:'Ce legătură COM este potrivită pentru un senzor PNP?',a:['COM = +24 V pe o intrare source','COM = 0 V pe o intrare sink','Nu este necesar COM'],ok:1,why:'Ieșirea PNP furnizează curent, deci intrarea trebuie să ofere retur spre 0 V.'},
+  {nav:'Adresarea intrărilor',sub:'I0.0 – I0.3 · tabel',kicker:'Mapare I/O',title:'Patru dispozitive, patru biți de intrare',lead:'O instalație mică: START, STOP, senzor inductiv și limitator de cursă, fiecare pe bornă proprie.',tag:'%I0.0 – %I0.3',
+   thTitle:'Adresarea leagă bornele fizice de variabilele PLC',
+   theory:['Folosim denumiri de tip %I0.0 – %I0.3, ca în mediile Siemens: litera I înseamnă intrare, 0 este byte-ul, iar cifra de după punct este bitul.','Butonul STOP cu contact NC dă în mod normal 1 în repaus. Interpretarea funcțională a fiecărui bit se face ulterior în program.'],
+   steps:['Dă clic pe START (%I0.0) și urmărește tabelul.','Observă că STOP (%I0.1) este 1 fără să fie apăsat.','Activează senzorul %I0.2 și limitatorul %I0.3.'],
+   q:'Care variabilă reprezintă a treia intrare în această mapare?',a:['%Q0.2','%I0.2','%M0.2'],ok:1,why:'Prefixul I desemnează intrarea, iar I0.2 este bitul 2 din byte-ul 0.'},
+  {nav:'Filtrare și ciclu PLC',sub:'Vibrații de contact',kicker:'Prelucrarea semnalului',title:'Contactul vibrează. Ce citește programul?',lead:'Experimentează un contact cu vibrații și un filtru de intrare care acceptă schimbarea abia după o perioadă stabilă.',tag:'Filtru de intrare',
+   thTitle:'Semnalul electric nu este întotdeauna un „salt” perfect',
+   theory:['La comutarea unui contact mecanic apar oscilații rapide (contact bounce). Folosim eșantioane ilustrative la 10 ms și un filtru didactic care acceptă schimbarea numai după o durată stabilă.','La PLC-urile reale, întârzierea de intrare se configurează pe modul (de obicei între fracțiuni de milisecundă și zeci de milisecunde) și se combină cu ciclul de scan.'],
+   steps:['Alege filtrul 0 ms și avansează pas cu pas.','Repornește cu 30 ms și compară semnalul brut cu cel filtrat.','Notează după câte milisecunde se schimbă %I0.0 pentru fiecare filtru.'],
+   q:'Ce efect poate avea o filtrare mai lungă asupra unui impuls foarte scurt?',a:['Poate împiedica recunoașterea impulsului','Transformă intrarea în ieșire analogică','Crește tensiunea de alimentare'],ok:0,why:'Filtrul suprimă impulsurile scurte și zgomotul, dar adaugă întârziere.'},
+  {nav:'Diagnostic de defecte',sub:'Măsurători',kicker:'Depanare',title:'De ce nu se aprinde LED-ul de intrare?',lead:'Introdu defecte de cablare și folosește voltmetrul virtual ca să găsești cauza.',tag:'Voltmetru · traseu',
+   thTitle:'Măsurarea tensiunii și verificarea buclei se completează',
+   theory:['O intrare poate rămâne 0 din cauza unui contact deschis, a unui conductor întrerupt, a lipsei alimentării sau a lipsei legăturii COM.','Voltmetrul arată potențiale, dar +24 V prezent pe DI nu garantează curent prin optocuplor dacă returul prin COM lipsește. Defectele sunt doar simulate.'],
+   steps:['Acționează butonul NO și alege „Fir de semnal întrerupt”.','Măsoară în punctele „după contact” și „DI” (clic pe punctele din schemă).','Alege „COM întrerupt”: tensiunea există pe DI, dar LED-ul rămâne stins.'],
+   q:'Ai +24 V pe DI față de 0 V, dar COM este întrerupt. Ce concluzie este corectă?',a:['Intrarea trebuie obligatoriu să fie 1','Lipsește returul, deci intrarea rămâne 0','Modulul generează întotdeauna o alarmă'],ok:1,why:'Fără retur prin COM nu există buclă de curent, deci optocuplorul nu conduce.'}
+];
+
+PLCLab.module({
+  num:1,title:'Intrări digitale',
+  railNote:'Modulul 01 · DI 24 V DC. Simulare educațională offline, fără conectare la echipamente reale.',
+  disclaimer:'Schemele sunt conceptuale. Valorile și circuitele de intrare diferă între module; verifică manualul echipamentului înainte de cablarea reală. Tensiunea de 24 V este simulată.',
+  lessons,
+  build(ctx){
+    const ui=ctx.ui;
+    ctx.lab.innerHTML=`<div class="kpis" id="kpis"></div><div class="lab"><section class="card"><div class="card-h"><div><h2>Schemă electrică interactivă</h2><small id="sub"></small></div><span class="chip acc" id="mode">clic pe dispozitiv</span></div><div class="card-b"><div class="stage scroll" id="sch"></div><div class="legend"><span><i class="sup"></i>alimentare +24 V</span><span><i class="on"></i>curent spre intrare</span><span><i class="ret"></i>retur 0 V</span><span><i></i>fără curent</span></div><div id="tl" style="margin-top:12px"></div></div></section><section class="card"><div class="card-h"><div><h2>Comenzi și măsurători</h2><small>Modifică stările și urmărește intrarea</small></div></div><div id="ctl"></div></section></div>`;
+    const $=id=>ctx.lab.querySelector('#'+id);
+    function render(){
+      const x=calc();
+      const L=st.lesson;
+      $('kpis').innerHTML=ui.kpi('Alimentare',st.power?'24 V DC':'OPRITĂ',st.power?'on':'bad')+ui.kpi('Intrare PLC',`%${x.addr} = ${x.bit}`,x.bit?'on':'')+ui.kpi('Dispozitiv',x.kind==='sensor'?'Senzor '+x.sensor:'Contact '+x.contact)+ui.kpi('Tensiune la DI',x.v,x.v==='flotant'?'warn':'');
+      $('sub').textContent=L===3?'4 dispozitive · %I0.0 – %I0.3':x.kind==='sensor'?`Senzor ${x.sensor} · COM ${x.common}`:`24 V DC · contact ${x.contact} · %${x.addr}`;
+      $('sch').innerHTML=L===3?schemaFour():schemaOne(x);
+      $('tl').innerHTML=L===4?`<div class="eyebrow" style="margin-bottom:6px">Evoluție în timp · 10 ms pe eșantion</div><div class="stage scroll">${timeline()}</div>`:'';
+      let c='';
+      if(L===1)c+=ui.ctl('Tip de contact',ui.seg('contact',[['NO','NO · normal deschis'],['NC','NC · normal închis']],st.contact));
+      if(L===2)c+=ui.ctl('Ieșire senzor',ui.seg('sensor',[['PNP','PNP (+24 V)'],['NPN','NPN (0 V)']],st.sensor))+ui.ctl('Legătura COM a modulului',ui.seg('common',[['0V','COM = 0 V'],['+24V','COM = +24 V']],st.common));
+      if(L===3)c+=ui.ctl('Dispozitive',CH.map((ch,i)=>{const a=st.chan[i],bit=ch.type==='NC'?!a:a;return `<button type="button" class="btn big ${a?'on':''}" style="justify-content:space-between;margin-bottom:6px;min-height:46px" data-ch="${i}"><span style="text-align:left">${ch.name}<br><small class="mono" style="color:var(--muted);font-weight:500">%${ch.addr} · ${ch.dev}</small></span><span class="mono" style="color:${bit?'var(--on)':'var(--muted)'}">${+bit}</span></button>`}).join(''));
+      if(L===4)c+=ui.ctl('Filtru de intrare',ui.seg('deb',[[0,'0 ms'],[10,'10 ms'],[20,'20 ms'],[30,'30 ms']],st.deb))+ui.ctl(`Eșantion ${st.step+1} din ${RAW.length}`,`<div class="btns grid2"><button type="button" class="btn" data-a="step">▶ Pas următor</button><button type="button" class="btn" data-a="restart">↺ De la început</button><button type="button" class="btn ${st.play?'pri':''}" data-a="play" style="grid-column:1/-1">${st.play?'⏸ Oprește redarea':'⏵ Redare automată'}</button></div>`);
+      if(L===5)c+=ui.ctl('Defect introdus',`<div class="seg wrap">${[['none','Fără defect'],['signal','Fir de semnal întrerupt'],['common','COM întrerupt'],['short24','DI legat la +24 V'],['short0','DI legat la 0 V']].map(([v,l])=>`<button type="button" class="${st.fault===v?'sel':''}" data-set="fault" data-v="${v}">${l}</button>`).join('')}</div>`)+ui.ctl('Punct de măsură',ui.seg('probe',[['plus','L+'],['after','După contact'],['di','DI'],['com','COM']],st.probe));
+      if(L!==3&&L!==4)c+=ui.ctl(x.kind==='sensor'?'Detectare obiect':'Acționare',`<button type="button" class="btn big ${st.act?'on':''}" data-a="toggle">${st.act?(x.kind==='sensor'?'◉ Obiect detectat · apasă din nou':'◉ Acționat · apasă din nou'):(x.kind==='sensor'?'◎ Liber · apasă ca să detectezi':'◎ Neacționat · apasă ca să acționezi')}</button>`)+ui.ctl('Sursă',ui.sw('power',st.power,'Alimentare 24 V DC','comută sursa virtuală'));
+      if(L===1)c+=ui.ctl('Defect opțional',ui.seg('fault',[['none','Circuit intact'],['signal','Fir întrerupt']],st.fault));
+      let w=ui.wrow(`%${x.addr}`,x.bit?'<span class="led on"></span>TRUE (1)':'<span class="led"></span>FALSE (0)',x.bit?'on':'off','bit în imaginea de proces')+ui.wrow('Tensiune la DI',x.v,x.v==='flotant'?'warn':'','față de 0 V, estimativ')+ui.wrow('Stare dispozitiv',x.kind==='sensor'?(x.act?'OBIECT':'LIBER'):(x.closed?'ÎNCHIS':'DESCHIS'),'');
+      if(L===5)w+=ui.wrow('Voltmetru',probeV(x),'warn',`punct: ${st.probe.toUpperCase()}`);
+      if(L===4)w+=ui.wrow('Semnal brut',String(RAW[st.step]),'')+ui.wrow('Timp simulat',`${st.step*10} ms`,'');
+      let msg='',cls='';
+      if(!st.power){msg='Sursa este oprită: nicio intrare nu se poate activa.';cls='warn'}
+      else if(x.fault!=='none'&&L!==4){msg={signal:'Conductorul de semnal este întrerupt: tensiunea nu ajunge la DI.',common:'Returul prin COM este întrerupt: nu se închide bucla de curent.',short24:'DI este legat accidental la +24 V: intrarea rămâne 1 orice ai face.',short0:'DI este legat accidental la 0 V: intrarea rămâne 0.'}[x.fault];cls='bad'}
+      else if(!x.ok){msg='Tipul de ieșire al senzorului nu se potrivește cu legătura COM a modulului.';cls='bad'}
+      else if(x.bit){msg='Intrare activă: PLC-ul recunoaște nivelul logic 1.';cls='ok'}
+      else msg='Intrare inactivă: PLC-ul recunoaște nivelul logic 0.';
+      let hint='';
+      if(L===2&&x.sensor==='NPN')hint=ui.note('La NPN, DI este aproape de 0 V când bitul este 1. Când senzorul e liber, DI poate fi aproape de +24 V prin circuitul intern al modulului.','');
+      if(L===5)hint=ui.note('„Flotant” înseamnă că potențialul nu este impus ferm; o măsurătoare reală poate varia.','');
+      $('ctl').innerHTML=c+`<div class="ctl"><div class="ctl-l"><span>Monitorizare</span></div><div class="watch">${w}</div><div style="margin-top:10px;display:grid;gap:8px">${ui.note(msg,cls)}${hint}</div></div>`;
+    }
+    function toggle(){
+      if(st.lesson===3)st.chan[st.sel]=!st.chan[st.sel];
+      else if(st.lesson===4)st.step=(st.step+1)%RAW.length;
+      else st.act=!st.act;
+      render();
+    }
+    function stopPlay(){st.play=false;clearInterval(timer);timer=null}
+    ctx.lab.addEventListener('click',e=>{
+      const h=e.target.closest('[data-hit]');
+      if(h){const k=h.dataset.hit;if(k==='toggle')toggle();else if(k.startsWith('ch:')){st.sel=+k.slice(3);st.chan[st.sel]=!st.chan[st.sel];render()}else if(k.startsWith('probe:')){st.probe=k.slice(6);render()}return}
+      const b=e.target.closest('[data-set],[data-sw],[data-a],[data-ch]');if(!b)return;
+      if(b.dataset.set){const k=b.dataset.set;st[k]=k==='deb'?+b.dataset.v:b.dataset.v;if(k==='deb')st.step=0;render();return}
+      if(b.dataset.sw){st.power=!st.power;render();return}
+      if(b.dataset.ch!==undefined){st.sel=+b.dataset.ch;st.chan[st.sel]=!st.chan[st.sel];render();return}
+      const a=b.dataset.a;
+      if(a==='toggle')toggle();
+      else if(a==='step'){st.step=Math.min(RAW.length-1,st.step+1);render()}
+      else if(a==='restart'){st.step=0;render()}
+      else if(a==='play'){if(st.play)stopPlay();else{st.play=true;if(st.step>=RAW.length-1)st.step=0;timer=setInterval(()=>{if(st.step>=RAW.length-1){stopPlay()}else st.step++;render()},450)}render()}
+    });
+    ctx.lab.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.closest('[data-hit]')){e.preventDefault();e.target.closest('[data-hit]').dispatchEvent(new MouseEvent('click',{bubbles:true}))}});
+    return {show(i){
+      stopPlay();
+      Object.assign(st,{lesson:i,act:false,contact:i===1?'NC':'NO',sensor:'PNP',common:'0V',power:true,fault:'none',sel:0,chan:[false,false,false,false],deb:20,step:0,probe:'di'});
+      render();
+    }};
+  }
+});
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PLC LAB — Curs interactiv de automate programabile</title>
+<script>try{var t=JSON.parse(localStorage.getItem('plclab_theme'));if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="stylesheet" href="assets/plclab.css">
+<style>
+.home{max-width:1180px;margin:0 auto;padding:44px 20px 64px}
+.home-hero{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:32px;align-items:center;margin-bottom:34px}
+.home-hero h1{font-size:clamp(32px,4.4vw,52px);letter-spacing:-.03em;font-weight:800;margin:10px 0 14px}
+.home-hero p{color:var(--ink2);font-size:17px;max-width:600px;margin:0 0 20px}
+.home-hero .btns .btn{min-height:44px;padding:0 18px;font-size:14px}
+.preview{background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:16px}
+.preview svg{display:block;width:100%;height:auto}
+.feat{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:0 0 34px}
+.feat div{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+.feat b{display:block;font-size:14px;margin-bottom:3px}
+.feat span{font-size:13px;color:var(--muted)}
+.mods{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px}
+.mod{display:flex;flex-direction:column;gap:10px;text-decoration:none;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:var(--shadow);transition:border-color .15s,transform .15s}
+.mod:hover{border-color:var(--accent);transform:translateY(-2px)}
+.mod .top{display:flex;justify-content:space-between;align-items:center}
+.mod .num{font:800 12px var(--mono);color:var(--accent);letter-spacing:.06em}
+.mod h2{font-size:19px;font-weight:760}
+.mod p{margin:0;color:var(--ink2);font-size:14px}
+.mod ul{margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:5px}
+.mod li{font-size:11.5px;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:2px 8px}
+.mod .bar{height:5px;background:var(--line);border-radius:9px;overflow:hidden;margin-top:auto}
+.mod .bar span{display:block;height:100%;background:var(--on)}
+.mod .prog{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
+.mod.star{border-color:var(--accent-line);background:linear-gradient(180deg,var(--accent-soft),var(--panel) 55%)}
+@media(max-width:900px){.home-hero{grid-template-columns:1fr}.feat{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<script src="assets/plclab.js"></script>
+<script>
+(function(){
+const M=PLCLab.MODULES,store=PLCLab.store;
+const total=[6,7,11,7,14,7,5,4];
+const tags=[['contact NO/NC','PNP / NPN','filtru','diagnostic'],['releu vs. PNP','K1 + diodă','START/STOP','interblocare'],['de ce feedback','viteză din impulsuri','metoda M / T','HSC','Gray'],['BOOL','INT / DINT','REAL IEEE 754','TIME'],['ADC · LSB','0–10 V','4–20 mA','scalare'],['LAD / FBD','TON','CTU','editor'],['termostat','alarme H/HH','ventilație în trepte','hidrofor','alternare pompe'],['P&ID animat','9 rețele','protecții','teste']];
+let done=0;
+const cards=M.map((m,i)=>{const d=PLCLab.moduleProgress(m.num,total[i]).length;done+=d;const pct=Math.round(d/total[i]*100);
+ return `<a class="mod ${m.num===6||m.num===8?'star':''}" href="${m.file}"><div class="top"><span class="num">MODUL ${String(m.num).padStart(2,'0')}</span>${m.num===6?'<span class="chip acc">simulator PLC</span>':m.num===7?'<span class="chip acc">5 programe</span>':m.num===8?'<span class="chip acc">studiu de caz</span>':d===total[i]?'<span class="chip on">complet</span>':''}</div><h2>${m.title}</h2><p>${m.sub}</p><ul>${tags[i].map(t=>`<li>${t}</li>`).join('')}</ul><div class="prog"><span>${total[i]} lecții</span><span>${d} parcurse</span></div><div class="bar"><span style="width:${pct}%"></span></div></a>`}).join('');
+const all=total.reduce((a,b)=>a+b,0);
+const preview=`<svg viewBox="0 0 520 250" role="img" aria-label="Exemplu de rețea Ladder cu automenținere în monitorizare online"><style>.p text{font-family:var(--font)}.p .a{font:600 11px var(--mono);fill:var(--muted)}.p .o{font:650 13px var(--font);fill:var(--ink)}</style><g class="p">
+<rect x="0" y="0" width="520" height="30" rx="8" fill="var(--panel2)"/><text x="12" y="20" class="o" style="font-weight:750">Rețeaua 1: <tspan style="font-weight:500;fill:var(--ink2)">Pornire / oprire cu automenținere</tspan></text>
+<line x1="16" y1="40" x2="16" y2="236" stroke="var(--ink2)" stroke-width="4"/>
+<path d="M16 110H96M114 110H190V190H222M240 190H330V110H420" stroke="var(--on)" stroke-width="3" fill="none"/><path d="M190 110H222M240 110H330" stroke="var(--off)" stroke-width="2" stroke-dasharray="5 4" fill="none"/>
+<path d="M96 96V124M114 96V124" stroke="var(--on)" stroke-width="2.8"/><path d="M222 96V124M240 96V124" stroke="var(--off)" stroke-width="2.4"/><path d="M222 176V204M240 176V204" stroke="var(--on)" stroke-width="2.8"/>
+<path d="M432 96Q423 110 432 124M448 96Q457 110 448 124" stroke="var(--on)" stroke-width="2.8" fill="none"/>
+<text x="105" y="70" class="a" text-anchor="middle">%I0.1</text><text x="105" y="86" class="o" text-anchor="middle">"Stop"</text>
+<text x="231" y="70" class="a" text-anchor="middle">%I0.0</text><text x="231" y="86" class="o" text-anchor="middle">"Start"</text>
+<text x="231" y="150" class="a" text-anchor="middle">%Q0.0</text><text x="231" y="166" class="o" text-anchor="middle">"Motor"</text>
+<text x="440" y="70" class="a" text-anchor="middle">%Q0.0</text><text x="440" y="86" class="o" text-anchor="middle">"Motor"</text>
+<text x="12" y="248" class="a">verde continuu = TRUE · albastru = FALSE</text></g></svg>`;
+document.body.innerHTML=PLCLab.topbar(0)+`<main class="home">
+<section class="home-hero"><div><div class="kicker">Automate programabile · curs universitar</div><h1>Învață PLC-ul cablând, programând și depanând.</h1><p>Opt module interactive: de la circuitul unei intrări de 24 V până la un program Ladder complet care comandă o stație de pompare. Totul rulează local, în browser, fără instalare și fără internet.</p><div class="btns"><a class="btn pri" href="Modul_01.html">Începe cu Modulul 01 →</a><a class="btn" href="Modul_06.html">Deschide simulatorul PLC</a></div><p style="font-size:13px;color:var(--muted);margin:14px 0 0">${done} din ${all} lecții parcurse pe acest dispozitiv.</p></div><div class="preview">${preview}</div></section>
+<section class="feat"><div><b>Simulator PLC</b><span>Editor LAD/FBD, monitorizare online, ciclu de scan</span></div><div><b>Scheme vii</b><span>Curentul se vede pe fire; defecte de introdus</span></div><div><b>Exemple Siemens</b><span>Adresare %I/%Q, NORM_X, SCALE_X, 0…27648</span></div><div><b>Teste de control</b><span>Întrebare la fiecare lecție, progres salvat local</span></div></section>
+<div class="mods">${cards}</div>
+<p class="disclaimer">Simulările au scop exclusiv didactic. Schemele sunt conceptuale; înainte de orice cablare reală consultă manualele echipamentelor. Oprirea de urgență și protecția persoanelor necesită circuite de siguranță dedicate.</p>
+</main>`;
+PLCLab.wireTopbar();
+})();
+</script>
+</body>
+</html>

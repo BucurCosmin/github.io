@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PLC LAB — Modul 07 · Programe Ladder tipice</title>
+<script>try{var t=JSON.parse(localStorage.getItem('plclab_theme'));if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="stylesheet" href="assets/katex/katex.min.css">
+<link rel="stylesheet" href="assets/plclab.css">
+<link rel="stylesheet" href="assets/plcsim.css">
+<style>
+.proc-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.tgl{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0}
+.tgl span{font-size:13.5px;font-weight:650}
+.tgl small{display:block;font-weight:500;color:var(--muted);font-size:12px}
+.alist{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
+.alist th{font-size:10.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+.alist td{padding:7px 8px;border-bottom:1px solid var(--line)}
+.alist tr.act td{background:color-mix(in srgb,var(--bad) 12%,transparent)}
+.alist tr.mem td{background:color-mix(in srgb,var(--warn) 14%,transparent)}
+.fan{transform-box:fill-box;transform-origin:center}
+.fan.on{animation:spin .5s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+.flowp{animation:flowp .6s linear infinite}@keyframes flowp{to{stroke-dashoffset:-18}}
+.glow{filter:drop-shadow(0 0 6px #f97316)}
+</style>
+</head>
+<body>
+<noscript>Acest curs interactiv are nevoie de JavaScript.</noscript>
+<script src="assets/katex/katex.min.js"></script>
+<script src="assets/plclab.js"></script>
+<script src="assets/schema.js"></script>
+<script src="assets/plcsim.js"></script>
+<script>
+(function(){
+'use strict';
+const K=SCH;
+const {S,P,NO,NC,PE,CMP,TON,CTU,COIL,SET,RST}=PLCSim.L;
+const nf=(x,d=1)=>Number(x).toLocaleString('ro-RO',{minimumFractionDigits:d,maximumFractionDigits:d});
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+const f10=u=>v=>(v/10).toLocaleString('ro-RO',{minimumFractionDigits:1,maximumFractionDigits:1})+' '+u;
+
+/* ======================= trend comun ======================= */
+function trendSvg(hist,c){
+  const W=760,H=270,P={l:58,r:16,t:22,b:16},bh=14,nb=c.bools.length,ya1=H-P.b-nb*(bh+4)-22,N=600;
+  const X=i=>P.l+(i+(N-hist.length))/(N-1)*(W-P.l-P.r),Y=v=>ya1-(clamp(v,c.min,c.max)-c.min)/(c.max-c.min)*(ya1-P.t);
+  let s='';
+  c.ticks.forEach(v=>s+=`<line x1="${P.l}" y1="${Y(v)}" x2="${W-P.r}" y2="${Y(v)}" stroke="var(--grid)"/><text class="t-s" x="${P.l-8}" y="${Y(v)+4}" text-anchor="end">${nf(v,c.dec||0)}</text>`);
+  s+=`<text class="t-s" x="${P.l}" y="${P.t-8}" style="font-weight:700">${c.unit}</text><text class="t-s" x="${W-P.r}" y="${P.t-8}" text-anchor="end">ultimele ${c.span} · acum →</text>`;
+  c.lines.forEach((l,i)=>s+=`<line x1="${P.l}" y1="${Y(l.v)}" x2="${W-P.r}" y2="${Y(l.v)}" stroke="${l.col}" stroke-width="1.6" stroke-dasharray="7 5"/><text class="t-s" x="${i%2?P.l+6:W-P.r-4}" y="${Y(l.v)+(i%2?14:-5)}" text-anchor="${i%2?'start':'end'}" style="fill:${l.col};font-weight:700">${l.label}</text>`);
+  c.series.forEach((sr,k)=>{let d='';hist.forEach((h,i)=>d+=(i?'L':'M')+X(i).toFixed(1)+' '+Y(h.a[k]).toFixed(1));s+=`<path d="${d}" fill="none" stroke="${sr.col}" stroke-width="${sr.w||2.6}"/>`});
+  c.bools.forEach((b,k)=>{
+    const y=ya1+20+k*(bh+4);
+    s+=`<text class="t-s" x="${P.l-8}" y="${y+11}" text-anchor="end" style="font-weight:650">${b.name}</text><rect x="${P.l}" y="${y}" width="${W-P.l-P.r}" height="${bh}" rx="3" fill="var(--sunken)"/>`;
+    let st=-1;hist.forEach((h,i)=>{const on=h.b[k];if(on&&st<0)st=i;if((!on||i===hist.length-1)&&st>=0){const e=on?i:i-1;s+=`<rect x="${X(st)}" y="${y}" width="${Math.max(2,X(e)-X(st)+ (W-P.l-P.r)/N)}" height="${bh}" rx="3" fill="${b.col}"/>`;st=-1}});
+  });
+  return K.svg(W,H,s,'Diagramă de tendință a procesului');
+}
+const legend=items=>`<div class="legend" style="margin-top:8px">${items.map(([c,l,d])=>`<span><i style="background:${c};${d?'height:2px;background:repeating-linear-gradient(90deg,'+c+' 0 6px,transparent 6px 10px)':''}"></i>${l}</span>`).join('')}</div>`;
+
+/* ======================= EXEMPLUL 1 · termostat ======================= */
+const E1={
+  pr:{T:25,sp:60,hyst:4,tmax:85,door:false,stuck:false},
+  reset(){Object.assign(this.pr,{T:25,sp:60,hyst:4,tmax:85,door:false,stuck:false})},
+  program:{tags:[
+    {name:'Start',addr:'%I0.0',io:'push',label:'START',comment:'buton NO'},
+    {name:'Stop',addr:'%I0.1',io:'stop',label:'STOP',comment:'buton NC, 1 în repaus'},
+    {name:'Reset',addr:'%I0.2',io:'push',color:'ye',key:'R',label:'RESET',comment:'confirmare alarmă'},
+    {name:'Temp',addr:'%IW64',type:'Int',io:'process',init:250,comment:'TT-101, în zecimi de °C',fmtWatch:f10('°C'),max:1200},
+    {name:'SP_ON',addr:'%MW10',type:'Int',io:'process',init:580,comment:'prag pornire (HMI) = SP − H/2',fmtWatch:f10('°C')},
+    {name:'SP_OFF',addr:'%MW12',type:'Int',io:'process',init:620,comment:'prag oprire (HMI) = SP + H/2',fmtWatch:f10('°C')},
+    {name:'T_MAX',addr:'%MW14',type:'Int',io:'process',init:850,comment:'limită supratemperatură',fmtWatch:f10('°C')},
+    {name:'T_RESET',addr:'%MW16',type:'Int',io:'process',init:750,comment:'resetare permisă sub T_MAX − 10 °C',fmtWatch:f10('°C')},
+    {name:'K1_Rezistenta',addr:'%Q0.0',comment:'contactor rezistență'},
+    {name:'K0_Principal',addr:'%Q0.1',comment:'contactor principal (siguranță)'},
+    {name:'H_Alarma',addr:'%Q0.2',comment:'lampă roșie'},
+    {name:'Activ',addr:'%M0.0',comment:'termostat pornit'},
+    {name:'Cerere_caldura',addr:'%M0.1',comment:'memorie cu histerezis'},
+    {name:'Alarma_TT',addr:'%M0.2',comment:'supratemperatură memorată'}],
+   networks:[
+    {title:'Pornire / oprire termostat',logic:S(NO('Stop'),P(NO('Start'),NO('Activ'))),out:[COIL('Activ')]},
+    {title:'Cerere de căldură: pornește la Temp ≤ SP_ON',logic:S(NO('Activ'),CMP('<=','Temp','SP_ON')),out:[SET('Cerere_caldura')]},
+    {title:'Oprire: Temp ≥ SP_OFF sau termostat oprit',comment:'Între SP_ON și SP_OFF bitul își păstrează starea: acesta este histerezisul.',logic:P(CMP('>=','Temp','SP_OFF'),NC('Activ')),out:[RST('Cerere_caldura')]},
+    {title:'Supratemperatură: alarmă memorată',logic:CMP('>=','Temp','T_MAX'),out:[SET('Alarma_TT')]},
+    {title:'Resetare alarmă, doar după răcire',logic:S(NO('Reset'),CMP('<','Temp','T_RESET')),out:[RST('Alarma_TT')]},
+    {title:'Contactor principal K0: deconectează la alarmă',logic:S(NO('Activ'),NC('Alarma_TT')),out:[COIL('K0_Principal')]},
+    {title:'Rezistența K1',logic:S(NO('K0_Principal'),NO('Cerere_caldura')),out:[COIL('K1_Rezistenta')]},
+    {title:'Lampa de alarmă',logic:NO('Alarma_TT'),out:[COIL('H_Alarma')]}],
+   trace:['Activ','Cerere_caldura','K1_Rezistenta','Alarma_TT','Temp']},
+  before(t){const p=this.pr;t.Temp.field=Math.round(p.T*10);t.SP_ON.value=Math.round((p.sp-p.hyst/2)*10);t.SP_OFF.value=Math.round((p.sp+p.hyst/2)*10);t.T_MAX.value=p.tmax*10;t.T_RESET.value=(p.tmax-10)*10},
+  step(dt,q){const p=this.pr,heat=q.K0_Principal&&(q.K1_Rezistenta||p.stuck);const k=p.door?0.032:0.016;p.T+=(heat*1.6-k*(p.T-20))*dt;return [p.T]},
+  bools:q=>[q.K1_Rezistenta,q.K0_Principal,q.H_Alarma],
+  trend(){const p=this.pr;return{unit:'°C',min:20,max:110,ticks:[20,40,60,80,100],span:'60 s',series:[{col:'var(--on)'}],lines:[{v:p.sp+p.hyst/2,col:'var(--accent)',label:'SP_OFF '+nf(p.sp+p.hyst/2,0)},{v:p.sp-p.hyst/2,col:'var(--accent)',label:'SP_ON '+nf(p.sp-p.hyst/2,0)},{v:p.tmax,col:'var(--bad)',label:'T_MAX '+p.tmax}],bools:[{name:'K1',col:'#f97316'},{name:'K0',col:'var(--on)'},{name:'Alarmă',col:'var(--bad)'}]}},
+  svg(q){
+    const p=this.pr,heat=q.K0_Principal&&(q.K1_Rezistenta||p.stuck);
+    let s=`<rect x="40" y="40" width="250" height="200" rx="14" fill="var(--sunken)" stroke="var(--dev-line)" stroke-width="2.5"/>`;
+    const tf=clamp((p.T-20)/90,0,1);
+    s+=`<rect x="44" y="44" width="242" height="192" rx="11" fill="#f97316" opacity="${0.05+tf*0.35}"/>`;
+    s+=`<path d="M70 210 q15 -22 30 0 t30 0 t30 0 t30 0 t30 0 t30 0" fill="none" stroke="${heat?'#f97316':'var(--dev-line)'}" stroke-width="7" stroke-linecap="round" ${heat?'class="glow"':''}/>`;
+    s+=K.t(165,30,'CUPTOR · TT-101','t-h','middle')+K.t(165,262,heat?'rezistență alimentată':'rezistență oprită','t-s','middle');
+    if(p.door)s+=`<rect x="286" y="70" width="14" height="140" rx="3" fill="var(--warn)"/>`+K.t(305,64,'ușă deschisă','t-warn');
+    // termometru
+    s+=`<rect x="340" y="40" width="26" height="190" rx="13" fill="var(--panel)" stroke="var(--dev-line)" stroke-width="2"/><circle cx="353" cy="236" r="20" fill="${p.T>=p.tmax?'var(--bad)':'var(--on)'}"/><rect x="346" y="${230-180*tf}" width="14" height="${180*tf+6}" rx="7" fill="${p.T>=p.tmax?'var(--bad)':'var(--on)'}"/>`;
+    [[p.sp-p.hyst/2,'var(--accent)'],[p.sp+p.hyst/2,'var(--accent)'],[p.tmax,'var(--bad)']].forEach(([v,c])=>{const y=230-180*clamp((v-20)/90,0,1);s+=`<line x1="370" y1="${y}" x2="392" y2="${y}" stroke="${c}" stroke-width="2.5"/>`});
+    s+=`<text class="t-mono" x="400" y="${236-180*tf}" style="font-size:20px">${nf(p.T,1)} °C</text>`;
+    // tablou
+    s+=`<rect x="520" y="60" width="200" height="170" rx="12" class="box mod"/>`+K.t(620,86,'TABLOU','t-b','middle');
+    const lamp=(x,on,col,l)=>`<circle cx="${x}" cy="130" r="14" fill="${on?col:'var(--led-off)'}" stroke="var(--dev-line)" stroke-width="1.5"${on?` style="filter:drop-shadow(0 0 6px ${col})"`:''}/>`+K.t(x,166,l,'t-s','middle');
+    s+=lamp(565,q.K0_Principal,'#22c55e','K0')+lamp(620,q.K1_Rezistenta,'#f97316','K1')+lamp(675,q.H_Alarma,'#ef4444','ALARMĂ');
+    s+=K.t(620,206,q.Activ?'termostat ACTIV':'termostat oprit','t-s','middle');
+    if(p.stuck)s+=K.pill(620,40,'K1 lipit (defect)','bad');
+    return K.svg(760,290,s,`Cuptor la ${nf(p.T,1)} grade`);
+  },
+  kpis(q,ui){const p=this.pr;return ui.kpi('Temperatură',nf(p.T,1)+' °C','acc')+ui.kpi('Histerezis',`${nf(p.sp-p.hyst/2,1)} … ${nf(p.sp+p.hyst/2,1)} °C`)+ui.kpi('Rezistență K1',q.K1_Rezistenta?'PORNITĂ':'OPRITĂ',q.K1_Rezistenta?'warn':'')+ui.kpi('Alarmă',q.H_Alarma?'SUPRATEMP.':'OK',q.H_Alarma?'bad':'on')},
+  note(q){const p=this.pr;if(q.H_Alarma)return[p.T<p.tmax-10?'Cuptorul s-a răcit: apasă RESET în panoul de intrări.':'Supratemperatură: K0 a deconectat alimentarea. Resetarea este permisă abia sub '+(p.tmax-10)+' °C.','bad'];if(!q.Activ)return['Termostatul este oprit. Apasă START în panoul de intrări al simulatorului.','warn'];return[q.K1_Rezistenta?`Încălzește până la ${nf(p.sp+p.hyst/2,1)} °C.`:`Așteaptă răcirea până la ${nf(p.sp-p.hyst/2,1)} °C.`,'ok']},
+  ctl(sl,tg){const p=this.pr;return sl('sp','Temperatură prescrisă SP',40,80,1,p.sp,' °C')+sl('hyst','Histerezis H',0,10,0.5,p.hyst,' °C')+sl('tmax','Limită supratemperatură',70,100,1,p.tmax,' °C')+`<div class="ctl">${tg('door','Ușa cuptorului deschisă','pierderi duble de căldură',p.door)}${tg('stuck','Defect: contactor K1 lipit','rezistența rămâne alimentată',p.stuck)}</div>`}
+};
+
+/* ======================= EXEMPLUL 2 · alarme analogice ======================= */
+const E2={
+  pr:{base:45,noise:1.5,p:4.5,n:0,cross:0,above:false,alarmsH:0,prevH:false},
+  reset(){Object.assign(this.pr,{base:45,noise:1.5,p:4.5,n:0,cross:0,above:false,alarmsH:0,prevH:false})},
+  program:{tags:[
+    {name:'Ack',addr:'%I0.0',io:'push',color:'ye',key:'A',label:'CONFIRMARE',comment:'buton confirmare / reset alarme'},
+    {name:'Presiune',addr:'%IW64',type:'Int',io:'process',init:45,comment:'PT-201, în zecimi de bar',fmtWatch:f10('bar'),max:100},
+    {name:'H_Claxon',addr:'%Q0.0',comment:'sirenă: alarmă nouă neconfirmată'},
+    {name:'Permisiv_pompa',addr:'%Q0.1',comment:'0 = pompa blocată de trip'},
+    {name:'H_Alarma',addr:'%Q0.2',comment:'lampă: există alarme active'},
+    {name:'Alm_H',addr:'%M1.0',comment:'H: p ≥ 6,0 bar timp de 3 s'},
+    {name:'Alm_L',addr:'%M1.1',comment:'L: p ≤ 2,5 bar timp de 3 s'},
+    {name:'Trip_HH',addr:'%M1.2',comment:'HH: p ≥ 7,0 bar 0,5 s, memorat'},
+    {name:'Trip_LL',addr:'%M1.3',comment:'LL: p ≤ 1,5 bar 0,5 s, memorat'}],
+   networks:[
+    {title:'Alarmă H cu întârziere 3 s',comment:'TON filtrează depășirile scurte cauzate de zgomot sau pulsații.',logic:S(CMP('>=','Presiune',60),TON('T_H',3000)),out:[COIL('Alm_H')]},
+    {title:'Alarmă L cu întârziere 3 s',logic:S(CMP('<=','Presiune',25),TON('T_L',3000)),out:[COIL('Alm_L')]},
+    {title:'Trip HH (memorat)',logic:S(CMP('>=','Presiune',70),TON('T_HH',500)),out:[SET('Trip_HH')]},
+    {title:'Trip LL (memorat)',logic:S(CMP('<=','Presiune',15),TON('T_LL',500)),out:[SET('Trip_LL')]},
+    {title:'Claxon la orice alarmă nouă (front crescător)',logic:P(PE('Alm_H'),PE('Alm_L'),PE('Trip_HH'),PE('Trip_LL')),out:[SET('H_Claxon')]},
+    {title:'Confirmarea oprește claxonul',logic:NO('Ack'),out:[RST('H_Claxon')]},
+    {title:'Reset trip HH, doar sub 6,5 bar',logic:S(NO('Ack'),CMP('<','Presiune',65)),out:[RST('Trip_HH')]},
+    {title:'Reset trip LL, doar peste 2,0 bar',logic:S(NO('Ack'),CMP('>','Presiune',20)),out:[RST('Trip_LL')]},
+    {title:'Permisiv pompă: niciun trip activ',logic:S(NC('Trip_HH'),NC('Trip_LL')),out:[COIL('Permisiv_pompa')]},
+    {title:'Lampa de alarmă',logic:P(NO('Alm_H'),NO('Alm_L'),NO('Trip_HH'),NO('Trip_LL')),out:[COIL('H_Alarma')]}],
+   trace:['Alm_H','Trip_HH','H_Claxon','Permisiv_pompa','Presiune']},
+  before(t){t.Presiune.field=Math.round(this.pr.p*10)},
+  step(dt,q){
+    const p=this.pr;p.n=p.n*0.9+(Math.random()-0.5)*p.noise*0.9;
+    p.p=clamp(p.p+(p.base/10-p.p)*Math.min(1,dt*1.5)+p.n*0.08,0,10);
+    const ab=p.p>=6;if(ab&&!p.above)p.cross++;p.above=ab;
+    if(q.Alm_H&&!p.prevH)p.alarmsH++;p.prevH=!!q.Alm_H;
+    return [p.p];
+  },
+  bools:q=>[q.Alm_H,q.Alm_L,q.Trip_HH,q.Trip_LL,q.H_Claxon],
+  trend(){return{unit:'bar',min:0,max:10,ticks:[0,2,4,6,8,10],span:'60 s',series:[{col:'var(--on)',w:2}],lines:[{v:7,col:'var(--bad)',label:'HH 7,0'},{v:6,col:'var(--warn)',label:'H 6,0'},{v:2.5,col:'var(--warn)',label:'L 2,5'},{v:1.5,col:'var(--bad)',label:'LL 1,5'}],bools:[{name:'H',col:'var(--warn)'},{name:'L',col:'var(--warn)'},{name:'HH',col:'var(--bad)'},{name:'LL',col:'var(--bad)'},{name:'Claxon',col:'#a855f7'}]}},
+  svg(q){
+    const p=this.pr,cx=150,cy=150,R=110;
+    const ang=v=>-225+v/10*270,pol=(a,r)=>[cx+r*Math.cos(a*Math.PI/180),cy+r*Math.sin(a*Math.PI/180)];
+    const arc=(a,b,col)=>{const[x1,y1]=pol(ang(a),R),[x2,y2]=pol(ang(b),R);return `<path d="M${x1} ${y1}A${R} ${R} 0 ${ang(b)-ang(a)>180?1:0} 1 ${x2} ${y2}" fill="none" stroke="${col}" stroke-width="14"/>`};
+    let s=`<circle cx="${cx}" cy="${cy}" r="${R+18}" fill="var(--panel)" stroke="var(--dev-line)" stroke-width="2"/>`;
+    s+=arc(0,1.5,'var(--bad)')+arc(1.5,2.5,'var(--warn)')+arc(2.5,6,'var(--on)')+arc(6,7,'var(--warn)')+arc(7,10,'var(--bad)');
+    for(let v=0;v<=10;v++){const[x,y]=pol(ang(v),R-24);s+=`<text class="t-s" x="${x}" y="${y+4}" text-anchor="middle">${v}</text>`}
+    const[nx,ny]=pol(ang(clamp(p.p,0,10)),R-10);
+    s+=`<line x1="${cx}" y1="${cy}" x2="${nx}" y2="${ny}" stroke="var(--ink)" stroke-width="4" stroke-linecap="round"/><circle cx="${cx}" cy="${cy}" r="8" fill="var(--ink)"/>`;
+    s+=`<text class="t-mono" x="${cx}" y="${cy+58}" text-anchor="middle" style="font-size:22px">${nf(p.p,2)} bar</text>`+K.t(cx,cy+80,'PT-201 · refulare','t-s','middle');
+    s+=`<rect x="330" y="30" width="400" height="230" rx="12" class="box mod"/>`+K.t(350,58,'Comparație: alarmă fără întârziere vs. cu TON 3 s','t-b');
+    s+=K.t(350,100,'treceri peste 6,0 bar (alarme fără filtru)','t-s')+`<text class="t-mono t-bad" x="710" y="100" text-anchor="end" style="font-size:20px">${p.cross}</text>`;
+    s+=K.t(350,136,'alarme H generate de program (cu TON)','t-s')+`<text class="t-mono t-on" x="710" y="136" text-anchor="end" style="font-size:20px">${p.alarmsH}</text>`;
+    s+=K.t(350,182,'permisiv pompă','t-s')+`<text class="t-b ${q.Permisiv_pompa?'t-on':'t-bad'}" x="710" y="182" text-anchor="end">${q.Permisiv_pompa?'DA':'BLOCAT (trip)'}</text>`;
+    s+=K.t(350,218,'claxon','t-s')+`<text class="t-b ${q.H_Claxon?'t-bad':''}" x="710" y="218" text-anchor="end">${q.H_Claxon?'SUNĂ — confirmă':'liniște'}</text>`;
+    return K.svg(760,290,s,`Presiune ${nf(p.p,2)} bar`);
+  },
+  extra(q){
+    const rows=[['HH','Presiune foarte mare','≥ 7,0 bar · 0,5 s','trip, memorat',q.Trip_HH,true],['H','Presiune mare','≥ 6,0 bar · 3 s','avertizare',q.Alm_H,false],['L','Presiune mică','≤ 2,5 bar · 3 s','avertizare',q.Alm_L,false],['LL','Presiune foarte mică','≤ 1,5 bar · 0,5 s','trip, memorat',q.Trip_LL,true]];
+    return `<table class="alist"><thead><tr><th>Nivel</th><th>Mesaj</th><th>Condiție</th><th>Tip</th><th>Stare</th></tr></thead><tbody>${rows.map(r=>`<tr class="${r[4]?(r[5]?'act':'mem'):''}"><td><b>${r[0]}</b></td><td>${r[1]}</td><td class="mono">${r[2]}</td><td>${r[3]}</td><td><b>${r[4]?'ACTIVĂ':'—'}</b></td></tr>`).join('')}</tbody></table>`;
+  },
+  kpis(q,ui){const p=this.pr;return ui.kpi('Presiune',nf(p.p,2)+' bar','acc')+ui.kpi('Treceri peste H',String(p.cross),p.cross>p.alarmsH?'warn':'')+ui.kpi('Alarme H reale',String(p.alarmsH),'on')+ui.kpi('Pompă',q.Permisiv_pompa?'PERMISĂ':'BLOCATĂ',q.Permisiv_pompa?'on':'bad')},
+  note(q){if(q.H_Claxon)return['Alarmă nouă: apasă CONFIRMARE în panoul de intrări. Tripurile se resetează doar după revenirea presiunii.','bad'];if(!q.Permisiv_pompa)return['Trip memorat: pompa rămâne blocată până la confirmare, după ce presiunea revine în domeniu.','warn'];return['Presiune în domeniu. Mărește zgomotul și apropie presiunea de 6 bar.','ok']},
+  ctl(sl,tg){const p=this.pr;return sl('base','Presiune de lucru',0,95,1,p.base,'',v=>nf(v/10,1)+' bar')+sl('noise','Zgomot / pulsații',0,4,0.25,p.noise,'',v=>nf(v,2))+`<div class="ctl"><div class="btns"><button type="button" class="btn sm" data-x="b58">5,8 bar (lângă H)</button><button type="button" class="btn sm" data-x="b75">7,5 bar (HH)</button><button type="button" class="btn sm" data-x="b10">1,0 bar (LL)</button><button type="button" class="btn sm" data-x="cnt0">Zero contoare</button></div></div>`}
+};
+
+/* ======================= EXEMPLUL 3 · ventilație în trepte ======================= */
+const E3={
+  pr:{T:24,load:70,text:20},
+  reset(){Object.assign(this.pr,{T:24,load:70,text:20})},
+  program:{tags:[
+    {name:'Auto',addr:'%I0.0',io:'switch',init:true,label:'AUTO / MAN',comment:'1 = AUTO'},
+    {name:'Man_V1',addr:'%I0.1',io:'switch',label:'V1 MANUAL',comment:'pornire manuală V1'},
+    {name:'Temp',addr:'%IW64',type:'Int',io:'process',init:240,comment:'TT-301 hală, zecimi de °C',fmtWatch:f10('°C'),max:400},
+    {name:'V1',addr:'%Q0.0',comment:'ventilator treapta 1'},
+    {name:'V2',addr:'%Q0.1',comment:'ventilator treapta 2'},
+    {name:'Cer_T1',addr:'%M2.0',comment:'cerere treapta 1 (28 / 26 °C)'},
+    {name:'Cer_T2',addr:'%M2.1',comment:'cerere treapta 2 (32 / 30 °C)'}],
+   networks:[
+    {title:'Treapta 1: pornire la 28,0 °C',logic:S(NO('Auto'),CMP('>=','Temp',280)),out:[SET('Cer_T1')]},
+    {title:'Treapta 1: oprire la 26,0 °C sau în MANUAL',logic:P(CMP('<=','Temp',260),NC('Auto')),out:[RST('Cer_T1')]},
+    {title:'Treapta 2: peste 32,0 °C timp de 5 s',comment:'Întârzierea evită pornirea celei de-a doua trepte la un vârf scurt de temperatură.',logic:S(NO('Auto'),CMP('>=','Temp',320),TON('T_T2',5000)),out:[SET('Cer_T2')]},
+    {title:'Treapta 2: oprire la 30,0 °C sau în MANUAL',logic:P(CMP('<=','Temp',300),NC('Auto')),out:[RST('Cer_T2')]},
+    {title:'Ventilator V1: treapta 1, treapta 2 sau manual',logic:P(NO('Cer_T1'),NO('Cer_T2'),S(NC('Auto'),NO('Man_V1'))),out:[COIL('V1')]},
+    {title:'Ventilator V2: pornire secvențială, la 3 s după V1',comment:'Pornirile decalate limitează curentul de pornire pe tablou.',logic:S(NO('Cer_T2'),NO('V1'),TON('T_secv',3000)),out:[COIL('V2')]}],
+   trace:['Cer_T1','Cer_T2','V1','V2','Temp']},
+  before(t){t.Temp.field=Math.round(this.pr.T*10)},
+  step(dt,q){const p=this.pr,tss=p.text+22*p.load/100-6*!!q.V1-6*!!q.V2;p.T+=(tss-p.T)*dt/18;return [p.T]},
+  bools:q=>[q.V1,q.V2,q.Cer_T2],
+  trend(){return{unit:'°C',min:15,max:40,ticks:[15,20,25,30,35,40],span:'60 s',series:[{col:'var(--on)'}],lines:[{v:32,col:'var(--bad)',label:'T2 on 32'},{v:30,col:'var(--bad)',label:'T2 off 30'},{v:28,col:'var(--accent)',label:'T1 on 28'},{v:26,col:'var(--accent)',label:'T1 off 26'}],bools:[{name:'V1',col:'var(--accent)'},{name:'V2',col:'var(--bad)'},{name:'Cer_T2',col:'var(--warn)'}]}},
+  svg(q){
+    const p=this.pr;let s=`<path d="M40 110L250 40L460 110V260H40Z" fill="var(--sunken)" stroke="var(--dev-line)" stroke-width="2.5"/>`;
+    const tf=clamp((p.T-15)/25,0,1);s+=`<path d="M44 112L250 45L456 112V256H44Z" fill="#ef4444" opacity="${0.04+tf*0.3}"/>`;
+    s+=`<circle cx="560" cy="70" r="${18+p.load/8}" fill="#fbbf24" opacity="${0.35+p.load/180}"/>`+K.t(560,135,`sarcină termică ${p.load} %`,'t-s','middle');
+    const fan=(x,on,l)=>{let f=`<circle cx="${x}" cy="170" r="34" fill="var(--panel)" stroke="var(--dev-line)" stroke-width="2"/><g class="fan ${on?'on':''}">`;for(let k=0;k<4;k++)f+=`<ellipse cx="${x}" cy="152" rx="8" ry="17" fill="${on?'var(--accent)':'var(--line2)'}" transform="rotate(${k*90} ${x} 170)"/>`;return f+`</g><circle cx="${x}" cy="170" r="5" fill="var(--ink)"/>`+K.t(x,224,l+(on?' · pornit':' · oprit'),'t-s','middle')};
+    s+=fan(160,q.V1,'V1')+fan(340,q.V2,'V2');
+    s+=`<text class="t-mono" x="250" y="100" text-anchor="middle" style="font-size:22px">${nf(p.T,1)} °C</text>`+K.t(250,30,'HALĂ · TT-301','t-h','middle');
+    s+=`<rect x="520" y="170" width="210" height="90" rx="12" class="box mod"/>`+K.t(625,196,'Trepte de ventilație','t-b','middle')+K.t(625,222,`T1: ${q.Cer_T1?'cerere':'—'} · T2: ${q.Cer_T2?'cerere':'—'}`,'t-s','middle')+K.t(625,244,q.Auto?'regim AUTO':'regim MANUAL','t-s','middle');
+    return K.svg(760,290,s,`Hală la ${nf(p.T,1)} grade`);
+  },
+  kpis(q,ui){const p=this.pr;return ui.kpi('Temperatură hală',nf(p.T,1)+' °C','acc')+ui.kpi('Treaptă activă',q.V2?'2 (V1 + V2)':q.V1?'1 (V1)':'0',q.V2?'bad':q.V1?'on':'')+ui.kpi('Sarcină termică',p.load+' %')+ui.kpi('T_secv (V2)',q.V2?'pornit':q.Cer_T2?'așteaptă 3 s':'—')},
+  note(q){const p=this.pr;if(!q.Auto)return['MANUAL: treptele automate sunt resetate, V1 urmează comutatorul V1 MANUAL.','warn'];if(q.Cer_T2&&!q.V2)return['Treapta 2 cerută: V2 pornește la 3 s după V1 (secvențiere).','warn'];return[q.V2?'Ambele ventilatoare merg. V2 se oprește la 30 °C.':q.V1?'Treapta 1 activă. Treapta 2 pornește dacă temperatura rămâne peste 32 °C timp de 5 s.':'Ventilatoarele sunt oprite. Mărește sarcina termică.','ok']},
+  ctl(sl){const p=this.pr;return sl('load','Sarcină termică (soare, utilaje)',0,100,5,p.load,' %')+sl('text','Temperatură exterioară',5,30,1,p.text,' °C')+`<div class="ctl"><div class="btns"><button type="button" class="btn sm" data-x="peak">Vârf scurt la 33 °C</button><button type="button" class="btn sm" data-x="hot">Zi caniculară</button></div></div>`}
+};
+
+/* ======================= EXEMPLUL 4 · hidrofor ======================= */
+const E4={
+  pr:{p:3.6,cons:40,pon:3.0,poff:4.5,dry:false,starts:0,prev:false,runT:0,t:0},
+  reset(){Object.assign(this.pr,{p:3.6,cons:40,pon:3.0,poff:4.5,dry:false,starts:0,prev:false,runT:0,t:0})},
+  program:{tags:[
+    {name:'Start',addr:'%I0.0',io:'push',label:'START',comment:'buton NO'},
+    {name:'Stop',addr:'%I0.1',io:'stop',label:'STOP',comment:'buton NC'},
+    {name:'Reset',addr:'%I0.2',io:'push',color:'ye',key:'R',label:'RESET',comment:'reset alarmă și contor'},
+    {name:'Presiune',addr:'%IW64',type:'Int',io:'process',init:36,comment:'PT-401 vas hidrofor, zecimi de bar',fmtWatch:f10('bar'),max:70},
+    {name:'P_ON',addr:'%MW20',type:'Int',io:'process',init:30,comment:'prag pornire (HMI)',fmtWatch:f10('bar')},
+    {name:'P_OFF',addr:'%MW22',type:'Int',io:'process',init:45,comment:'prag oprire (HMI)',fmtWatch:f10('bar')},
+    {name:'Pompa',addr:'%Q0.0',comment:'contactor pompă'},
+    {name:'H_Alarma',addr:'%Q0.1',comment:'lampă alarmă'},
+    {name:'Activ',addr:'%M3.0',comment:'sistem pornit'},
+    {name:'Cerere',addr:'%M3.1',comment:'cerere pompare cu histerezis'},
+    {name:'Alarma_gol',addr:'%M3.2',comment:'mers în gol memorat'},
+    {name:'Prea_multe_porniri',addr:'%M3.3',comment:'avertizare: 20 porniri'}],
+   networks:[
+    {title:'Pornire / oprire sistem',logic:S(NO('Stop'),P(NO('Start'),NO('Activ'))),out:[COIL('Activ')]},
+    {title:'Cerere: presiune ≤ P_ON',logic:S(NO('Activ'),CMP('<=','Presiune','P_ON')),out:[SET('Cerere')]},
+    {title:'Oprire: presiune ≥ P_OFF, sistem oprit sau alarmă',logic:P(CMP('>=','Presiune','P_OFF'),NC('Activ'),NO('Alarma_gol')),out:[RST('Cerere')]},
+    {title:'Comanda pompei',logic:S(NO('Cerere'),NC('Alarma_gol')),out:[COIL('Pompa')]},
+    {title:'Mers în gol: pompa merge, dar presiunea < 2,0 bar timp de 8 s',comment:'Fără apă la aspirație, pompa nu ridică presiunea. Protecția o oprește înainte să se distrugă.',logic:S(NO('Pompa'),CMP('<','Presiune',20),TON('T_gol',8000)),out:[SET('Alarma_gol')]},
+    {title:'Resetare alarmă',logic:NO('Reset'),out:[RST('Alarma_gol')]},
+    {title:'Contor de porniri (CTU, PV = 20)',comment:'Un histerezis prea mic produce porniri dese, care uzează pompa și contactorul.',logic:S(NO('Pompa'),CTU('C_porniri',20,'Reset')),out:[COIL('Prea_multe_porniri')]},
+    {title:'Lampa de alarmă',logic:P(NO('Alarma_gol'),NO('Prea_multe_porniri')),out:[COIL('H_Alarma')]}],
+   trace:['Activ','Cerere','Pompa','Alarma_gol','Presiune']},
+  before(t){const p=this.pr;t.Presiune.field=Math.round(p.p*10);t.P_ON.value=Math.round(p.pon*10);t.P_OFF.value=Math.round(p.poff*10)},
+  step(dt,q){const p=this.pr;p.t+=dt;const pump=q.Pompa&&!p.dry?0.7*(1-p.p/6.2):0;p.p=clamp(p.p+(pump-p.cons/100*0.32*Math.sqrt(Math.max(p.p,0)/4))*dt,0,6.5);if(q.Pompa&&!p.prev)p.starts++;p.prev=!!q.Pompa;if(q.Pompa)p.runT+=dt;return [p.p]},
+  bools:q=>[q.Pompa,q.Alarma_gol],
+  trend(){const p=this.pr;return{unit:'bar',min:0,max:6,ticks:[0,1,2,3,4,5,6],span:'60 s',series:[{col:'var(--on)'}],lines:[{v:p.poff,col:'var(--accent)',label:'P_OFF '+nf(p.poff,1)},{v:p.pon,col:'var(--accent)',label:'P_ON '+nf(p.pon,1)},{v:2,col:'var(--bad)',label:'mers în gol < 2,0'}],bools:[{name:'Pompă',col:'var(--accent)'},{name:'Alarmă',col:'var(--bad)'}]}},
+  svg(q,sim){
+    const p=this.pr,run=q.Pompa;let s='';
+    s+=`<rect x="40" y="200" width="150" height="60" rx="6" fill="#1d4ed8" opacity="${p.dry?0.12:0.45}" stroke="var(--dev-line)"/>`+K.t(115,280,p.dry?'bazin gol!':'bazin aspirație','t-s','middle');
+    s+=`<circle cx="250" cy="170" r="30" class="box ${run?'on':''}"/><text class="t-b" x="250" y="176" text-anchor="middle">P</text>`;
+    const pipe='M115 205V170H220M280 170H380';s+=`<path d="${pipe}" fill="none" stroke="var(--dev-line)" stroke-width="12" stroke-linejoin="round"/><path d="${pipe}" fill="none" stroke="${run&&!p.dry?'#38bdf8':'var(--sunken)'}" stroke-width="6" stroke-linejoin="round"/>`;
+    if(run&&!p.dry)s+=`<path class="flowp" d="${pipe}" fill="none" stroke="#fff" stroke-width="2.5" stroke-dasharray="4 14"/>`;
+    s+=`<rect x="380" y="60" width="110" height="200" rx="50" fill="var(--sunken)" stroke="var(--dev-line)" stroke-width="2.5"/>`;
+    const lvl=clamp(p.p/6.5,0,1);s+=`<rect x="384" y="${256-150*lvl}" width="102" height="${150*lvl}" rx="8" fill="#38bdf8" opacity=".55"/>`+K.t(435,48,'VAS HIDROFOR','t-b','middle');
+    s+=`<line x1="490" y1="120" x2="530" y2="120" stroke="var(--dev-line)" stroke-width="2"/><circle cx="555" cy="120" r="24" class="box"/><text class="t-b" x="555" y="126" text-anchor="middle">PT</text><text class="t-mono" x="555" y="172" text-anchor="middle" style="font-size:20px">${nf(p.p,2)} bar</text>`;
+    s+=`<path d="M490 230H690V250" fill="none" stroke="var(--dev-line)" stroke-width="9"/>`+K.t(690,276,`consum ${p.cons} %`,'t-s','middle');
+    if(p.cons>0)s+=`<path class="flowp" d="M490 230H690V250" fill="none" stroke="#38bdf8" stroke-width="3" stroke-dasharray="4 14"/>`;
+    s+=`<rect x="600" y="40" width="140" height="120" rx="10" class="box mod"/>`+K.t(670,64,'TABLOU','t-b','middle');
+    const lamp=(x,on,col,l)=>`<circle cx="${x}" cy="100" r="12" fill="${on?col:'var(--led-off)'}" stroke="var(--dev-line)"${on?` style="filter:drop-shadow(0 0 6px ${col})"`:''}/>`+K.t(x,134,l,'t-s','middle');
+    s+=lamp(640,run,'#22c55e','POMPĂ')+lamp(700,q.H_Alarma,'#ef4444','ALARMĂ');
+    return K.svg(760,290,s,`Hidrofor la ${nf(p.p,2)} bar`);
+  },
+  kpis(q,ui,sim){const p=this.pr,c=sim.sim.inst.C_porniri,rate=p.t>5?p.starts/(p.t/60):0;return ui.kpi('Presiune',nf(p.p,2)+' bar','acc')+ui.kpi('Pompă',q.Pompa?'PORNITĂ':'OPRITĂ',q.Pompa?'on':'')+ui.kpi('Contor C_porniri.CV',String(c?c.CV:0),c&&c.CV>=20?'bad':'')+ui.kpi('Porniri / minut',nf(rate,1),rate>6?'bad':'')+ui.kpi('Alarmă mers în gol',q.Alarma_gol?'ACTIVĂ':'OK',q.Alarma_gol?'bad':'on')},
+  note(q){const p=this.pr;if(q.Alarma_gol)return['Mers în gol: pompa a fost oprită. Remediază aspirația și apasă RESET.','bad'];if(q.Prea_multe_porniri)return['20 de porniri: histerezisul este prea mic sau vasul nu are pernă de aer. Mărește P_OFF − P_ON.','warn'];if(!q.Activ)return['Sistem oprit: apasă START în panoul de intrări.','warn'];return[`Pompa pornește la ${nf(p.pon,1)} bar și se oprește la ${nf(p.poff,1)} bar.`,'ok']},
+  ctl(sl,tg){const p=this.pr;return sl('cons','Consum de apă',0,100,5,p.cons,' %')+sl('pon','Prag pornire P_ON',1.5,4.5,0.1,p.pon,' bar')+sl('poff','Prag oprire P_OFF',2,5.5,0.1,p.poff,' bar')+`<div class="ctl">${tg('dry','Defect: lipsă apă la aspirație','pompa merge, dar nu ridică presiunea',p.dry)}</div>`}
+};
+
+/* ======================= EXEMPLUL 5 · două pompe cu alternare ======================= */
+const E5={
+  pr:{p:3.5,cons:35,f1:false,f2:false,h1:0,h2:0},
+  reset(){Object.assign(this.pr,{p:3.5,cons:35,f1:false,f2:false,h1:0,h2:0})},
+  program:{tags:[
+    {name:'Auto',addr:'%I0.0',io:'switch',init:true,label:'AUTO',comment:'1 = grup în automat'},
+    {name:'P1_OK',addr:'%I0.1',io:'process',init:true,comment:'releu termic P1, 1 = OK'},
+    {name:'P2_OK',addr:'%I0.2',io:'process',init:true,comment:'releu termic P2, 1 = OK'},
+    {name:'Presiune',addr:'%IW64',type:'Int',io:'process',init:35,comment:'colector refulare, zecimi de bar',fmtWatch:f10('bar'),max:60},
+    {name:'P1',addr:'%Q0.0',comment:'contactor pompa 1'},
+    {name:'P2',addr:'%Q0.1',comment:'contactor pompa 2'},
+    {name:'Cerere',addr:'%M4.0',comment:'cerere principală 3,0 / 4,5 bar'},
+    {name:'Cerere_ajutor',addr:'%M4.1',comment:'a doua pompă: < 2,2 bar 4 s'},
+    {name:'Flanc',addr:'%M4.2',comment:'front crescător Cerere'},
+    {name:'Alt',addr:'%M4.3',comment:'0 = P1 conducătoare, 1 = P2'},
+    {name:'Era_Alt',addr:'%M4.4',comment:'auxiliar pentru basculare'}],
+   networks:[
+    {title:'Cerere principală: pornire la 3,0 bar',logic:S(NO('Auto'),CMP('<=','Presiune',30)),out:[SET('Cerere')]},
+    {title:'Cerere principală: oprire la 4,5 bar',logic:P(CMP('>=','Presiune',45),NC('Auto')),out:[RST('Cerere')]},
+    {title:'Front crescător al cererii',logic:PE('Cerere'),out:[COIL('Flanc')]},
+    {title:'Basculare (1/3): reține starea veche',logic:S(NO('Flanc'),NO('Alt')),out:[COIL('Era_Alt')]},
+    {title:'Basculare (2/3): Alt 0 → 1',logic:S(NO('Flanc'),NC('Alt')),out:[SET('Alt')]},
+    {title:'Basculare (3/3): Alt 1 → 0',comment:'La fiecare nouă cerere pompa conducătoare se schimbă: uzură egală.',logic:NO('Era_Alt'),out:[RST('Alt')]},
+    {title:'Pompa de ajutor: presiune < 2,2 bar timp de 4 s',logic:S(NO('Cerere'),CMP('<=','Presiune',22),TON('T_ajutor',4000)),out:[SET('Cerere_ajutor')]},
+    {title:'Oprire ajutor la 4,0 bar sau fără cerere',logic:P(CMP('>=','Presiune',40),NC('Cerere')),out:[RST('Cerere_ajutor')]},
+    {title:'P1: conducătoare, rezervă pentru P2 defectă, sau ajutor',logic:S(NO('P1_OK'),NO('Cerere'),P(NC('Alt'),NC('P2_OK'),NO('Cerere_ajutor'))),out:[COIL('P1')]},
+    {title:'P2: conducătoare, rezervă pentru P1 defectă, sau ajutor',logic:S(NO('P2_OK'),NO('Cerere'),P(NO('Alt'),NC('P1_OK'),NO('Cerere_ajutor'))),out:[COIL('P2')]}],
+   trace:['Cerere','Alt','P1','P2','Presiune']},
+  before(t){const p=this.pr;t.Presiune.field=Math.round(p.p*10);t.P1_OK.field=!p.f1;t.P2_OK.field=!p.f2},
+  step(dt,q){const p=this.pr,cap=0.5*(1-Math.pow(p.p/6.2,2));const n=(!!q.P1&&!p.f1)+(!!q.P2&&!p.f2);p.p=clamp(p.p+(n*cap-p.cons/100*0.55*(0.6+0.4*Math.sqrt(Math.max(p.p,0)/4)))*dt,0,6.2);if(q.P1)p.h1+=dt;if(q.P2)p.h2+=dt;return [p.p]},
+  bools:q=>[q.P1,q.P2,q.Alt,q.Cerere_ajutor],
+  trend(){return{unit:'bar',min:0,max:6,ticks:[0,1,2,3,4,5,6],span:'60 s',series:[{col:'var(--on)'}],lines:[{v:4.5,col:'var(--accent)',label:'oprire 4,5'},{v:3,col:'var(--accent)',label:'pornire 3,0'},{v:2.2,col:'var(--warn)',label:'ajutor 2,2'}],bools:[{name:'P1',col:'var(--accent)'},{name:'P2',col:'#a855f7'},{name:'Alt',col:'var(--faint)'},{name:'Ajutor',col:'var(--warn)'}]}},
+  svg(q){
+    const p=this.pr;let s='';
+    const pump=(y,on,bad,l)=>{const pipe=`M60 ${y}H170M230 ${y}H330V150H380`;return `<path d="${pipe}" fill="none" stroke="var(--dev-line)" stroke-width="11" stroke-linejoin="round"/><path d="${pipe}" fill="none" stroke="${on&&!bad?'#38bdf8':'var(--sunken)'}" stroke-width="5" stroke-linejoin="round"/>${on&&!bad?`<path class="flowp" d="${pipe}" fill="none" stroke="#fff" stroke-width="2.5" stroke-dasharray="4 14"/>`:''}<circle cx="200" cy="${y}" r="28" class="box ${bad?'bad':on?'on':''}"/><text class="t-b" x="200" y="${y+6}" text-anchor="middle">${l}</text>`+(bad?K.t(200,y+48,'termic declanșat','t-bad','middle'):'')};
+    s+=pump(90,q.P1,p.f1,'P1')+pump(210,q.P2,p.f2,'P2');
+    s+=`<rect x="380" y="120" width="230" height="60" rx="10" fill="var(--sunken)" stroke="var(--dev-line)" stroke-width="2"/>`+K.t(495,112,'colector refulare','t-s','middle')+`<text class="t-mono" x="495" y="158" text-anchor="middle" style="font-size:22px">${nf(p.p,2)} bar</text>`;
+    s+=`<path d="M610 150H720" stroke="var(--dev-line)" stroke-width="9"/>`+K.t(665,176,`consum ${p.cons} %`,'t-s','middle');
+    s+=`<rect x="400" y="210" width="330" height="62" rx="10" class="box mod"/>`+K.t(565,234,`conducătoare: ${q.Alt?'P2':'P1'} · rezervă: ${q.Alt?'P1':'P2'}`,'t-b','middle')+K.t(565,256,q.Cerere_ajutor?'ajutor activ: ambele pompe':'o singură pompă la cerere','t-s','middle');
+    return K.svg(760,290,s,`Grup de pompare, ${nf(p.p,2)} bar`);
+  },
+  kpis(q,ui){const p=this.pr,tot=p.h1+p.h2||1;return ui.kpi('Presiune',nf(p.p,2)+' bar','acc')+ui.kpi('Conducătoare',q.Alt?'P2':'P1')+ui.kpi('Funcționare P1',nf(p.h1,0)+' s · '+nf(p.h1/tot*100,0)+' %')+ui.kpi('Funcționare P2',nf(p.h2,0)+' s · '+nf(p.h2/tot*100,0)+' %')+ui.kpi('Ajutor',q.Cerere_ajutor?'ACTIV':'—',q.Cerere_ajutor?'warn':'')},
+  note(q){const p=this.pr;if(p.f1&&p.f2)return['Ambele pompe sunt în defect: grupul nu mai poate menține presiunea.','bad'];if(p.f1||p.f2)return[`Pompa ${p.f1?'P1':'P2'} este în defect: cealaltă preia automat rolul de rezervă.`,'warn'];if(q.Cerere_ajutor)return['Consumul depășește capacitatea unei pompe: a pornit pompa de ajutor.','warn'];return['Urmărește cum pompa conducătoare se schimbă la fiecare ciclu și cum orele de funcționare se egalizează.','ok']},
+  ctl(sl,tg){const p=this.pr;return sl('cons','Consum în rețea',0,100,5,p.cons,' %')+`<div class="ctl">${tg('f1','Defect P1 (termic)','releu termic declanșat',p.f1)}${tg('f2','Defect P2 (termic)','releu termic declanșat',p.f2)}</div>`}
+};
+
+const EX=[E1,E2,E3,E4,E5];
+
+/* ======================= lecții ======================= */
+const lessons=[
+  {nav:'Termostat cu histerezis',sub:'Temperatură · SET/RST',kicker:'Exemplul 1 · temperatură',title:'Termostat on/off cu histerezis și protecție la supratemperatură',lead:'Un cuptor electric: PLC-ul pornește rezistența sub SP_ON, o oprește peste SP_OFF și deconectează contactorul principal la supratemperatură.',tag:'8 rețele · TT-101',
+   theory:['Termostatul on/off este cel mai simplu regulator. Cu un singur prag, rezistența ar comuta la fiecare zecime de grad. Soluția este histerezisul: un bit memorat cu SET la SP_ON și RESET la SP_OFF. Între praguri, bitul își păstrează starea.','Temperatura vine în zecimi de grad (Int), ca la modulele RTD Siemens: 600 = 60,0 °C. Pragurile sunt variabile în memorie (%MW), scrise din HMI, nu constante în program.','Protecția la supratemperatură este separată de reglare: o alarmă memorată deconectează contactorul principal K0. Testează defectul „K1 lipit”: reglarea nu mai poate opri încălzirea, dar K0 o face. În instalațiile reale, mai există un termostat de siguranță cablat independent de PLC.'],
+   formula:'SET Cerere: Temp ≤ SP − H/2      RESET Cerere: Temp ≥ SP + H/2',
+   tex:[String.raw`\text{SET Cerere:}\quad T \le SP - \tfrac{H}{2} \qquad \text{RESET Cerere:}\quad T \ge SP + \tfrac{H}{2}`,String.raw`K1 = K0 \land \text{Cerere}, \qquad K0 = \text{Activ} \land \overline{\text{Alarma\_TT}}`],
+   steps:['Apasă START în panoul de intrări și urmărește tendința până la primele cicluri.','Pune histerezisul la 0 și apoi la 10 °C: compară frecvența comutărilor.','Activează „K1 lipit”: urmărește alarma, K0 și resetarea permisă abia după răcire.'],
+   q:'Ce se întâmplă cu bitul Cerere_caldura când temperatura este între SP_ON și SP_OFF?',a:['Devine 0','Devine 1','Își păstrează starea anterioară'],ok:2,why:'Nicio rețea nu este activă în acea zonă, deci SET/RESET lasă bitul neschimbat: acesta este histerezisul.'},
+  {nav:'Alarme analogice',sub:'H / HH / L / LL · TON',kicker:'Exemplul 2 · presiune',title:'Alarme analogice: praguri, întârzieri, memorare și confirmare',lead:'Patru niveluri de alarmă pe o presiune cu zgomot: avertizări H/L cu întârziere, tripuri HH/LL memorate, claxon cu confirmare.',tag:'10 rețele · PT-201',
+   theory:['O alarmă analogică se scrie ca o comparație urmată de un TON. Întârzierea filtrează depășirile scurte (pulsații, zgomot). Fără ea, o presiune care oscilează în jurul pragului ar genera zeci de alarme pe minut, iar operatorii ar învăța să le ignore.','Avertizările (H, L) sunt active cât timp există condiția. Tripurile (HH, LL) opresc procesul și sunt memorate cu SET: rămân active până când operatorul confirmă și presiunea a revenit în domeniu.','Claxonul pornește pe frontul crescător al oricărei alarme (|P|) și se oprește la confirmare. O alarmă care rămâne activă nu mai pornește claxonul a doua oară.'],
+   formula:'Alm_H = TON(Presiune ≥ 60, 3 s)      Trip_HH: SET la TON(Presiune ≥ 70, 0,5 s), RESET la Ack ∧ Presiune < 65',
+   tex:[String.raw`\text{Alm\_H} = \mathrm{TON}\big(p \ge 6{,}0\un{bar},\ 3\un{s}\big)`,String.raw`\text{Trip\_HH}:\ \ \text{SET dacă } \mathrm{TON}\big(p \ge 7{,}0,\ 0{,}5\un{s}\big), \quad \text{RESET dacă } \text{Ack} \land p < 6{,}5`],
+   steps:['Pune presiunea la 5,8 bar și zgomotul la 3: compară trecerile peste prag cu alarmele reale.','Apasă „7,5 bar”: urmărește tripul HH, claxonul și blocarea pompei.','Confirmă cu presiunea încă mare, apoi coboară presiunea și confirmă din nou.'],
+   q:'De ce un trip HH este memorat cu SET și nu scris cu o bobină simplă?',a:['Ca pompa să nu repornească singură când presiunea scade','Pentru că bobina simplă nu acceptă comparații','Ca alarma să se stingă mai repede'],ok:0,why:'Un trip trebuie confirmat de operator; repornirea automată după o presiune periculoasă este nesigură.'},
+  {nav:'Ventilație în trepte',sub:'Temperatură · secvențiere',kicker:'Exemplul 3 · temperatură',title:'Ventilație în două trepte cu întârziere și pornire secvențială',lead:'Două ventilatoare răcesc o hală. Treapta 1 pornește la 28 °C, treapta 2 la 32 °C după 5 s, iar V2 pornește la 3 s după V1.',tag:'6 rețele · TT-301',
+   theory:['Fiecare treaptă are histerezisul ei (28/26 °C și 32/30 °C), deci ventilatoarele nu pornesc și nu se opresc continuu la granița dintre trepte.','Pentru treapta 2, condiția trebuie să persiste 5 s (TON în serie cu comparația). Un vârf scurt de temperatură, de exemplu o ușă deschisă, nu pornește a doua treaptă.','V2 pornește la 3 s după V1. Motoarele pornite simultan adună curenții de pornire (de 5–7 ori curentul nominal) și pot declanșa protecția tabloului. În MANUAL, treptele automate sunt resetate, iar operatorul comandă direct V1.'],
+   formula:'Cer_T1: SET T ≥ 28,0 · RESET T ≤ 26,0      Cer_T2: SET TON(T ≥ 32,0; 5 s) · RESET T ≤ 30,0      V2 = TON(Cer_T2 ∧ V1; 3 s)',
+   tex:[String.raw`\text{Cer\_T1}:\ \text{SET } T \ge 28{,}0 \quad \text{RESET } T \le 26{,}0`,String.raw`\text{Cer\_T2}:\ \text{SET } \mathrm{TON}(T \ge 32{,}0;\ 5\un{s}) \quad \text{RESET } T \le 30{,}0`,String.raw`V_2 = \mathrm{TON}\big(\text{Cer\_T2} \land V_1;\ 3\un{s}\big)`],
+   steps:['Lasă sarcina la 70 % și urmărește pornirea treptei 1.','Apasă „Zi caniculară” și urmărește secvența: Cer_T2 după 5 s, V2 după încă 3 s.','Apasă „Vârf scurt la 33 °C”: treapta 2 nu pornește, pentru că vârful durează mai puțin de 5 s.'],
+   q:'De ce V2 pornește cu o întârziere de 3 s după V1?',a:['Ca să nu se adune curenții de pornire ai motoarelor','Pentru că V2 este mai mic','Ca temperatura să crească mai repede'],ok:0,why:'Pornirea secvențială limitează vârful de curent pe tablou.'},
+  {nav:'Hidrofor',sub:'Presiune · mers în gol · CTU',kicker:'Exemplul 4 · presiune',title:'Hidrofor: pornire pe presiune, protecție la mers în gol, contor de porniri',lead:'O pompă menține presiunea într-un vas hidrofor între P_ON și P_OFF. PLC-ul detectează lipsa apei și numără pornirile.',tag:'8 rețele · PT-401',
+   theory:['Comanda pe presiune folosește același tipar SET/RESET ca termostatul: pornire la P_ON (3,0 bar), oprire la P_OFF (4,5 bar). Vasul cu pernă de aer acumulează apă și rărește pornirile.','Protecția la mers în gol: dacă pompa merge, dar presiunea rămâne sub 2,0 bar timp de 8 s, pompa nu are apă la aspirație. Alarma se memorează și oprește pompa înainte ca etanșările să se distrugă.','Contorul CTU numără fronturile crescătoare ale comenzii pompei. Un histerezis prea mic (de exemplu 3,0/3,2 bar) produce multe porniri pe minut. Motoarele au un număr maxim admis de porniri pe oră, dat de producător.'],
+   formula:'SET Cerere: p ≤ P_ON      RESET Cerere: p ≥ P_OFF      Alarma_gol: TON(Pompa ∧ p < 2,0; 8 s)',
+   tex:[String.raw`\text{SET Cerere: } p \le P_{ON} \qquad \text{RESET Cerere: } p \ge P_{OFF}`,String.raw`\text{Alarma\_gol} = \mathrm{TON}\big(\text{Pompa} \land p < 2{,}0\un{bar};\ 8\un{s}\big)`],
+   steps:['Apasă START și urmărește un ciclu complet de pornire și oprire.','Adu P_OFF la 3,2 bar: urmărește porniri pe minut și contorul CTU.','Activează „lipsă apă la aspirație” și așteaptă alarma de mers în gol.'],
+   q:'Cum detectează programul mersul în gol al pompei?',a:['Pompa este comandată, dar presiunea nu crește peste un prag într-un timp dat','Prin contorul de porniri','Prin butonul STOP'],ok:0,why:'Comanda pompei + presiune mică + întârziere (TON) indică lipsa apei la aspirație.'},
+  {nav:'Grup de pompe',sub:'Alternare · rezervă · ajutor',kicker:'Exemplul 5 · presiune',title:'Două pompe: alternare, rezervă la defect și pompă de ajutor',lead:'Un grup de pompare cu două pompe identice: pompa conducătoare se schimbă la fiecare pornire, cealaltă preia la defect sau ajută la consum mare.',tag:'10 rețele · alternare',
+   theory:['Alternarea egalizează uzura: la fiecare front crescător al cererii, bitul Alt basculează. Basculare în Ladder: rețelele se execută în ordine, deci se folosește un bit auxiliar (Era_Alt) care reține starea veche înainte de a o schimba.','Rezerva: dacă releul termic al pompei conducătoare declanșează, condiția „NC P2_OK” din ramura lui P1 (și invers) pornește automat cealaltă pompă.','Ajutorul: dacă presiunea scade sub 2,2 bar timp de 4 s cu o pompă în funcțiune, consumul depășește capacitatea ei, deci pornește și a doua. Ajutorul se oprește la 4,0 bar.'],
+   formula:'P1 = P1_OK ∧ Cerere ∧ (¬Alt ∨ ¬P2_OK ∨ Ajutor)      P2 = P2_OK ∧ Cerere ∧ (Alt ∨ ¬P1_OK ∨ Ajutor)',
+   tex:[String.raw`P_1 = \text{P1\_OK} \land \text{Cerere} \land \big(\overline{\text{Alt}} \lor \overline{\text{P2\_OK}} \lor \text{Ajutor}\big)`,String.raw`P_2 = \text{P2\_OK} \land \text{Cerere} \land \big(\text{Alt} \lor \overline{\text{P1\_OK}} \lor \text{Ajutor}\big)`],
+   steps:['Urmărește câteva cicluri: pompa conducătoare se schimbă, iar orele de funcționare se egalizează.','Crește consumul la 100 %: după 4 s sub 2,2 bar pornește și pompa de ajutor.','Declanșează termicul pompei conducătoare: cealaltă preia imediat.'],
+   q:'De ce basculează bitul Alt în trei rețele, cu un bit auxiliar?',a:['Pentru că rețelele se execută în ordine, iar o singură rețea l-ar seta și reseta în același ciclu','Pentru că un bit M nu poate fi resetat','Ca să numere pornirile'],ok:0,why:'Fără Era_Alt, rețeaua care setează Alt ar fi urmată de una care vede deja noua valoare și l-ar reseta imediat.'}
+];
+
+PLCLab.module({
+  num:7,title:'Programe Ladder tipice',
+  railNote:'Modulul 07 · programe Ladder tipice pentru temperatură și presiune: histerezis, alarme, trepte, protecții, alternarea pompelor.',
+  disclaimer:'Programe didactice, nu validate pentru o instalație reală. Protecțiile de siguranță (supratemperatură, presiune maximă) se realizează și cu dispozitive cablate, independente de PLC.',
+  lessons,
+  build(ctx){
+    const ui=ctx.ui;
+    ctx.lab.innerHTML=`<div class="kpis" id="kpis"></div>
+    <div class="lab"><section class="card"><div class="card-h"><div><h2 id="ptitle">Proces</h2><small id="psub">animație și tendință</small></div><span class="chip" id="pchip"></span></div><div class="card-b proc-grid"><div class="stage" id="pv"></div><div><div class="stage" id="tr"></div><div id="leg"></div></div><div id="pextra"></div><div id="pnote"></div></div></section>
+    <section class="card"><div class="card-h"><div><h2>Proces · parametri</h2><small>Ce vine din instalație și din HMI</small></div></div><div id="ctl"></div></section></div>
+    <div id="simw" style="margin-top:16px"></div>`;
+    const $=id=>ctx.lab.querySelector('#'+id);
+    let L=0,hist=[],speed=1;
+    const names=['Cuptor electric · TT-101','Refulare pompă · PT-201','Hală ventilată · TT-301','Hidrofor · PT-401','Grup de pompare cu două pompe'];
+    const sim=PLCSim.create($('simw'),{device:'Proces [CPU 1214C DC/DC/DC]',block:'Main [OB1]',cpuShort:'Proces',
+      hooks:{beforeScan(s){EX[L].before(s.tags)}}});
+    const q=()=>{const o={};Object.entries(sim.sim.tags).forEach(([k,t])=>o[k]=t.area==='Q'?t.field:t.value);return o};
+    function sl(k,label,min,max,step,v,unit,fmt){const f=fmt||(x=>nf(x,step<1?1:0)+unit);return `<div class="ctl"><div class="ctl-l"><span>${label}</span><b data-xl="${k}">${f(v)}</b></div><input type="range" min="${min}" max="${max}" step="${step}" value="${v}" data-xs="${k}" data-fmt="${encodeURIComponent(unit||'')}" aria-label="${label}"></div>`}
+    function tg(k,label,sub,on){return `<div class="tgl"><span>${label}<small>${sub}</small></span><button type="button" class="sw ${on?'on':''}" role="switch" aria-checked="${on}" data-xt="${k}" aria-label="${label}"></button></div>`}
+    const fmts={};
+    function renderCtl(){
+      const E=EX[L];
+      $('ctl').innerHTML=E.ctl((k,l,mi,ma,st,v,u,fm)=>{fmts[k]=fm||(x=>nf(x,st<1?1:0)+u);return sl(k,l,mi,ma,st,v,u,fm)},tg)+`<div class="ctl"><div class="ctl-l"><span>Viteza procesului</span></div>${ui.seg('speed',[[1,'×1'],[3,'×3'],[6,'×6']],speed)}<div class="btns" style="margin-top:8px"><button type="button" class="btn sm" data-x="restart">↺ Repornește exemplul</button></div></div><div class="ctl">${ui.note('Butoanele START, STOP, RESET și comutatoarele sunt în panoul de intrări al simulatorului, de sub proces.','')}</div>`;
+    }
+    function paint(){
+      const E=EX[L],Q=q();
+      $('kpis').innerHTML=E.kpis(Q,ui,sim);
+      $('pv').innerHTML=E.svg(Q,sim);
+      const c=E.trend();$('tr').innerHTML=trendSvg(hist,c);
+      $('leg').innerHTML=legend([['var(--on)','valoare măsurată'],...c.lines.slice(0,2).map(l=>[l.col,'praguri',1])].slice(0,2));
+      $('pextra').innerHTML=E.extra?E.extra(Q):'';
+      const n=E.note(Q);$('pnote').innerHTML=ui.note(n[0],n[1]);
+      $('pchip').textContent=sim.sim.run?'CPU RUN · proces ×'+speed:'CPU STOP';$('pchip').className='chip '+(sim.sim.run?'on':'bad');
+    }
+    let tick=0;
+    setInterval(()=>{
+      const E=EX[L],Q=q();let a;
+      for(let k=0;k<speed;k++)a=E.step(0.1,Q);
+      hist.push({a,b:E.bools(Q)});if(hist.length>600)hist.shift();
+      if(++tick%2===0)paint();
+    },100);
+    ctx.lab.addEventListener('input',e=>{
+      const r=e.target.closest('[data-xs]');if(!r)return;const k=r.dataset.xs,E=EX[L];
+      E.pr[k]=+r.value;
+      if(k==='pon'&&E.pr.poff<=E.pr.pon+0.1){E.pr.poff=+(E.pr.pon+0.2).toFixed(1);const o=ctx.lab.querySelector('[data-xs="poff"]');if(o)o.value=E.pr.poff;const ol=ctx.lab.querySelector('[data-xl="poff"]');if(ol)ol.textContent=fmts.poff(E.pr.poff)}
+      if(k==='poff'&&E.pr.poff<=E.pr.pon+0.1){E.pr.pon=+(E.pr.poff-0.2).toFixed(1);const o=ctx.lab.querySelector('[data-xs="pon"]');if(o)o.value=E.pr.pon;const ol=ctx.lab.querySelector('[data-xl="pon"]');if(ol)ol.textContent=fmts.pon(E.pr.pon)}
+      const lb=ctx.lab.querySelector(`[data-xl="${k}"]`);if(lb)lb.textContent=fmts[k](+r.value);
+      paint();
+    });
+    ctx.lab.addEventListener('click',e=>{
+      if(e.target.closest('.sim'))return;
+      const E=EX[L];
+      const t=e.target.closest('[data-xt]');if(t){const k=t.dataset.xt;E.pr[k]=!E.pr[k];t.classList.toggle('on',E.pr[k]);t.setAttribute('aria-checked',String(E.pr[k]));paint();return}
+      const s=e.target.closest('[data-set="speed"]');if(s){speed=+s.dataset.v;renderCtl();paint();return}
+      const x=e.target.closest('[data-x]');if(!x)return;const a=x.dataset.x,p=E.pr;
+      if(a==='restart'){start(L);return}
+      if(a==='b58'){p.base=58;p.noise=3}if(a==='b75')p.base=75;if(a==='b10')p.base=10;if(a==='cnt0'){p.cross=0;p.alarmsH=0}
+      if(a==='peak'){p.T=33.2}if(a==='hot'){p.load=100;p.text=30}
+      renderCtl();paint();
+    });
+    function start(i){
+      L=i;EX[i].reset();hist=[];speed=1;
+      sim.load(EX[i].program);
+      $('ptitle').textContent=names[i];
+      $('psub').textContent='animație · tendință ultimele 60 s · praguri';
+      renderCtl();paint();
+    }
+    return {show(i){start(i)}};
+  }
+});
+})();
+</script>
+</body>
+</html>

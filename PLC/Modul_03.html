@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PLC LAB — Modul 03 · Encodere și măsurarea vitezei</title>
+<script>try{var t=JSON.parse(localStorage.getItem('plclab_theme'));if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="stylesheet" href="assets/katex/katex.min.css">
+<link rel="stylesheet" href="assets/plclab.css">
+<style>
+.enc-grid{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:14px;align-items:stretch}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+@media(max-width:1300px){.enc-grid,.two{grid-template-columns:1fr}}
+.hsc{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.hsc div{background:var(--sunken);border:1px solid var(--line);border-radius:9px;padding:8px 10px;min-width:0}
+.hsc small{display:block;font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.hsc b{font:700 16px var(--mono)}
+.calc{font:600 13.5px/1.75 var(--mono);background:var(--sunken);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-top:12px;overflow-x:auto;color:var(--ink)}
+.calc em{font-style:normal;color:var(--accent)}
+.hist{display:flex;flex-wrap:wrap;gap:5px;margin-top:10px}
+.hist span{font:650 12px var(--mono);border:1px solid var(--line);border-radius:7px;padding:3px 7px;background:var(--panel)}
+.cap{font-size:12.5px;color:var(--muted);margin:10px 0 0}
+</style>
+</head>
+<body>
+<noscript>Acest curs interactiv are nevoie de JavaScript.</noscript>
+<script src="assets/katex/katex.min.js"></script>
+<script src="assets/plclab.js"></script>
+<script src="assets/schema.js"></script>
+<script>
+(function(){
+'use strict';
+const K=SCH,TB=PLCLab.texBlock,tn=PLCLab.tn;
+const nf=(x,d=1)=>Number(x).toLocaleString('ro-RO',{minimumFractionDigits:0,maximumFractionDigits:d});
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+const st={lesson:0,
+  /* L1 */ sp:1200,load:20,closed:false,n:0,u:0,I:0,hist:[],
+  /* L2 */ teeth:12,wn:600,wang:0,
+  /* L3 */ mn:733,mppr:100,tw:100,auto:true,meas:[],last:null,acc:0,
+  /* L4 */ tn:300,tppr:100,fclk:1e6,
+  /* L5-8 */ idx:4,count:0,dir:'STOP',play:false,speed:2,sdir:'cw',mode:'x1',samples:[],homing:false,homed:false,
+  /* L9 */ fin:40,scan:10,filt:3.2,
+  /* L10 */ dmm:100,lppr:500,lmode:'x4',vmin:20,target:500,run:false,pos:0,cuts:[],cutAt:null,knife:0,stripX:0,lscan:10,
+  /* L11 */ code:'bin',theta:0,sweep:false,mis:1.5,glitch:[],prevTrue:-1};
+
+/* ===================== utilitare grafice ===================== */
+function axes(W,H,P,xt,yt,xl,yl){
+  let s='';
+  yt.forEach(([v,y,l])=>{s+=`<line x1="${P.l}" y1="${y}" x2="${W-P.r}" y2="${y}" stroke="var(--grid)"/><text class="t-s" x="${P.l-8}" y="${y+4}" text-anchor="end">${l}</text>`});
+  xt.forEach(([v,x,l])=>{s+=`<line x1="${x}" y1="${P.t}" x2="${x}" y2="${H-P.b}" stroke="var(--grid)"/><text class="t-s" x="${x}" y="${H-P.b+18}" text-anchor="middle">${l}</text>`});
+  s+=`<line x1="${P.l}" y1="${H-P.b}" x2="${W-P.r}" y2="${H-P.b}" stroke="var(--line2)" stroke-width="1.5"/><line x1="${P.l}" y1="${P.t}" x2="${P.l}" y2="${H-P.b}" stroke="var(--line2)" stroke-width="1.5"/>`;
+  if(xl)s+=`<text class="t-s" x="${W-P.r}" y="${H-6}" text-anchor="end" style="font-weight:700">${xl}</text>`;
+  if(yl)s+=`<text class="t-s" x="${P.l}" y="${P.t-8}" style="font-weight:700">${yl}</text>`;
+  return s;
+}
+function pulses(x0,x1,y,h,t0,span,period,duty,phase,col){
+  // tren de impulsuri desenat pe [x0,x1] pentru intervalul [t0,t0+span]
+  const n=span/period;
+  if(n>140)return `<rect x="${x0}" y="${y-h}" width="${x1-x0}" height="${h}" fill="${col}" opacity=".22"/><text class="t-s" x="${(x0+x1)/2}" y="${y-h/2+4}" text-anchor="middle" style="font-weight:700">${nf(n,0)} impulsuri — prea dese pentru a fi desenate</text>`;
+  const X=t=>x0+(t-t0)/span*(x1-x0);
+  let d=`M${x0} ${y}`;let k=Math.floor((t0-phase*period)/period)-1;
+  for(;;k++){
+    const a=k*period+phase*period,b=a+duty*period;
+    if(a>t0+span)break;
+    if(b<t0)continue;
+    const xa=X(Math.max(a,t0)),xb=X(Math.min(b,t0+span));
+    d+=`L${xa} ${y}${a>=t0?`L${xa} ${y-h}`:`M${xa} ${y-h}`}L${xb} ${y-h}${b<=t0+span?`L${xb} ${y}`:''}`;
+  }
+  d+=`L${x1} ${y}`;
+  return `<path d="${d}" fill="none" stroke="${col}" stroke-width="2.2" stroke-linejoin="round"/>`;
+}
+
+/* ===================== L1 · buclă deschisă / închisă ===================== */
+function tickMotor(dt){
+  const nmax=1500,sp=st.sp;
+  if(st.closed){
+    const e=sp-st.n;
+    st.I=clamp(st.I+1.6*e*dt,-600,900);
+    st.u=clamp(sp+0.8*e+st.I,0,nmax*1.45);
+  }else{st.u=sp;st.I=0}
+  const nss=st.u*(1-0.35*st.load/100);
+  st.n+=(nss-st.n)*dt/0.6;
+  st.hist.push([sp,st.n,st.closed?st.n:sp]);
+  if(st.hist.length>120)st.hist.shift();
+}
+function vizMotor(){
+  const W=760,H=300,P={l:62,r:20,t:30,b:34},N=120;
+  const X=i=>P.l+(i+(N-st.hist.length))/(N-1)*(W-P.l-P.r),Y=v=>H-P.b-v/1800*(H-P.t-P.b);
+  let s=axes(W,H,P,[0,30,60,90,119].map((i,k)=>[i,P.l+i/(N-1)*(W-P.l-P.r),k===4?'acum':`−${(12-i/10).toFixed(0)} s`]),[0,500,1000,1500].map(v=>[v,Y(v),v]),'','rot/min');
+  const line=(k,col,dash,w)=>{let d='';st.hist.forEach((h,i)=>d+=(i?'L':'M')+X(i)+' '+Y(h[k]));return `<path d="${d}" fill="none" stroke="${col}" stroke-width="${w||2.5}" ${dash?`stroke-dasharray="${dash}"`:''}/>`};
+  s+=line(0,'var(--accent)','7 6',2)+(st.closed?'':line(2,'var(--warn)','2 5',3))+line(1,'var(--on)','',3);
+  const lg=[['var(--accent)','referința (comanda)'],['var(--on)','turația reală']].concat(st.closed?[]:[['var(--warn)','ce „crede” PLC-ul']]);
+  lg.forEach(([c,l],i)=>s+=`<rect x="${P.l+90+i*190}" y="10" width="18" height="4" rx="2" fill="${c}"/><text class="t-s" x="${P.l+114+i*190}" y="16">${l}</text>`);
+  // schema bloc
+  const B=(x,l,sub,on)=>`<rect x="${x}" y="20" width="130" height="58" rx="10" class="box ${on?'on':''}"/><text class="t-b" x="${x+65}" y="45" text-anchor="middle">${l}</text><text class="t-s" x="${x+65}" y="64" text-anchor="middle">${sub}</text>`;
+  let b=B(20,'PLC','referință '+st.sp+' rpm')+K.w([[150,49],[200,49]],'on')+B(200,'Convertizor','u = '+nf(st.u,0))+K.w([[330,49],[380,49]],'on')+B(380,'Motor','n = '+nf(st.n,0)+' rpm',st.n>5)+K.w([[510,49],[560,49]],st.n>5?'on':'')+B(560,'Sarcină',st.load+' %');
+  if(st.closed)b+=`<path d="M445 78V112H85V82" fill="none" stroke="var(--on)" stroke-width="2.5" stroke-dasharray="6 5"/><polygon points="79,84 85,74 91,84" fill="var(--on)"/><rect x="230" y="98" width="140" height="28" rx="14" class="tag" style="stroke:var(--on);fill:var(--on-soft)"/><text class="t-s" x="300" y="117" text-anchor="middle" style="font-weight:700;fill:var(--on)">encoder → feedback</text>`;
+  else b+=`<text class="t-s" x="85" y="110">Fără encoder: PLC-ul nu primește nicio informație înapoi de la motor.</text>`;
+  return `<div class="stage">${K.svg(710,136,b,'Schemă bloc PLC, convertizor, motor, sarcină')}</div><div class="stage" style="margin-top:12px">${K.svg(W,H,s,'Evoluția turației în timp')}</div>`;
+}
+
+/* ===================== L2 · roată dințată ===================== */
+function vizWheel(){
+  const Z=st.teeth,n=st.wn,f=Z*n/60;
+  const cx=170,cy=205,R=120,th=st.wang;
+  let g=`<circle cx="${cx}" cy="${cy}" r="${R-18}" fill="var(--dev)" stroke="var(--dev-line)" stroke-width="2"/>`;
+  const tw=360/Z*0.5;let under=false;
+  for(let i=0;i<Z;i++){
+    const a0=i*360/Z+th,a1=a0+tw;
+    const p=(a,r)=>{const t=(a-90)*Math.PI/180;return [cx+r*Math.cos(t),cy+r*Math.sin(t)]};
+    const [x1,y1]=p(a0,R-18),[x2,y2]=p(a0,R),[x3,y3]=p(a1,R),[x4,y4]=p(a1,R-18);
+    g+=`<path d="M${x1} ${y1}L${x2} ${y2}L${x3} ${y3}L${x4} ${y4}Z" fill="var(--dev-line)"/>`;
+    const rel=((-a0)%360+360)%360;if(rel<=tw)under=true;
+  }
+  g+=`<circle cx="${cx}" cy="${cy}" r="16" fill="var(--panel)" stroke="var(--dev-line)" stroke-width="2"/>`;
+  g+=`<rect x="${cx-16}" y="${cy-R-56}" width="32" height="44" rx="5" class="box ${under?'on':''}"/><circle cx="${cx}" cy="${cy-R-64}" r="6" class="ledc ${under?'on':''}"/>`;
+  g+=K.t(cx+28,cy-R-36,'senzor inductiv','t-s')+K.t(cx,cy+R+26,`${Z} dinți · ${n} rot/min`,'t-b','middle')+K.t(cx,cy+R+44,'animație încetinită','t-s','middle');
+  const wheel=K.svg(340,400,g,'Roată dințată și senzor inductiv');
+  // forma de undă
+  const W=560,H=230,P={l:50,r:16,t:56,b:40};
+  let s='';
+  if(f<=0){s+=axes(W,H,P,[],[],'','')+K.t(W/2,H/2,'Roata stă: senzorul nu produce impulsuri.','t-m','middle')}
+  else{
+    const T=1/f,span=Math.min(6*T,2);
+    const xt=[0,.25,.5,.75,1].map(k=>[k,P.l+k*(W-P.l-P.r),span*k<1?nf(span*k*1000,span<0.02?2:1)+' ms':nf(span*k,2)+' s']);
+    s+=axes(W,H,P,xt,[[1,P.t+20,'1'],[0,H-P.b-6,'0']],'timp','');s+=K.t(P.l,18,'semnal senzor','t-s');
+    s+=pulses(P.l,W-P.r,H-P.b-6,H-P.t-P.b-36,0,span,T,0.5,0.1,'var(--on)');
+    const xa=P.l+0.1*T/span*(W-P.l-P.r),xb=P.l+1.1*T/span*(W-P.l-P.r);
+    s+=`<path d="M${xa} ${P.t+6}H${xb}" stroke="var(--warn)" stroke-width="2"/><path d="M${xa} ${P.t}V${P.t+12}M${xb} ${P.t}V${P.t+12}" stroke="var(--warn)" stroke-width="2"/><text class="t-s t-warn" x="${(xa+xb)/2}" y="${P.t-4}" text-anchor="middle" style="font-weight:700">T = ${T<1?nf(T*1000,2)+' ms':nf(T,2)+' s'}</text>`;
+  }
+  const wave=K.svg(W,H,s,'Forma de undă a impulsurilor');
+  return `<div class="enc-grid"><div class="stage">${wheel}</div><div><div class="stage">${wave}</div><div class="calc">${TB([String.raw`f = \dfrac{Z \cdot n}{60} = \dfrac{${Z} \cdot ${n}}{60} = \hl{${tn(f,2)}\un{Hz}}`,String.raw`T = \dfrac{1}{f} = \hl{${f?tn(1000/f,3)+'\\un{ms}':'\\infty'}}`,String.raw`n = \dfrac{60\, f}{Z} \quad \text{(din frecvență aflăm turația)}`])}</div></div></div>`;
+}
+
+/* ===================== L3 · metoda frecvenței ===================== */
+function measureM(){
+  const f=st.mppr*st.mn/60,Tw=st.tw/1000,phi=Math.random();
+  const N=Math.floor(f*Tw+phi);
+  const n=N*60/(st.mppr*Tw);
+  st.last={N,n,phi,f};st.meas.push(n);if(st.meas.length>14)st.meas.shift();
+}
+function vizM(){
+  const f=st.mppr*st.mn/60,Tw=st.tw/1000,L=st.last||{N:0,n:0,phi:0};
+  const W=760,H=170,P={l:20,r:20};
+  let s=`<rect x="${P.l+60}" y="34" width="${W-P.l-P.r-120}" height="96" rx="6" fill="var(--accent-soft)" stroke="var(--accent)" stroke-dasharray="6 4"/>`;
+  s+=K.t(W/2,24,`fereastra de măsurare Tw = ${st.tw} ms`,'t-b','middle');
+  const x0=P.l+60,x1=W-P.r-60,span=Tw;
+  s+=`<line x1="${P.l}" y1="112" x2="${W-P.r}" y2="112" stroke="var(--line2)"/>`;
+  s+=pulses(x0,x1,112,58,0,span,1/f,0.5,1-(L.phi%1),'var(--on)');
+  s+=K.t(x0,150,'start fereastră','t-s','middle')+K.t(x1,150,'stop: se citește contorul','t-s','middle');
+  const tl=K.svg(W,H,s,'Impulsuri numărate în fereastra de timp');
+  // dispersie
+  const W2=760,H2=220,Q={l:70,r:20,t:24,b:30};
+  const res=60/(st.mppr*Tw),lo=Math.max(0,st.mn-Math.max(3*res,st.mn*0.05)),hi=st.mn+Math.max(3*res,st.mn*0.05);
+  const Y=v=>H2-Q.b-(v-lo)/(hi-lo)*(H2-Q.t-Q.b),X=i=>Q.l+i/13*(W2-Q.l-Q.r);
+  const yt=[lo,(lo+st.mn)/2,st.mn,(st.mn+hi)/2,hi].map(v=>[v,Y(v),nf(v,1)]);
+  let d=axes(W2,H2,Q,[],yt,'măsurători succesive','rot/min');
+  d+=`<line x1="${Q.l}" y1="${Y(st.mn)}" x2="${W2-Q.r}" y2="${Y(st.mn)}" stroke="var(--accent)" stroke-width="2" stroke-dasharray="7 5"/><text class="t-s t-acc" x="${W2-Q.r-4}" y="${Y(st.mn)-6}" text-anchor="end" style="font-weight:700">turația reală ${st.mn}</text>`;
+  st.meas.forEach((v,i)=>{d+=`<circle cx="${X(i)}" cy="${clamp(Y(v),Q.t,H2-Q.b)}" r="6" fill="var(--on)"/>`});
+  const sc=K.svg(W2,H2,d,'Rezultatele măsurătorilor succesive');
+  return `<div class="stage">${tl}</div><div class="calc">${TB([String.raw`f = \dfrac{\mathrm{PPR} \cdot n}{60} = \dfrac{${st.mppr} \cdot ${st.mn}}{60} = ${tn(f,2)}\un{Hz} \;\Rightarrow\; f \cdot T_w = ${tn(f*Tw,2)}\ \text{impulsuri în } ${st.tw}\un{ms}`,String.raw`N = \hl{${L.N}} \;\Rightarrow\; n = \dfrac{N \cdot 60}{\mathrm{PPR} \cdot T_w} = \dfrac{${L.N} \cdot 60}{${st.mppr} \cdot ${tn(Tw,3)}} = \hl{${tn(L.n,1)}\un{rot/min}}`,String.raw`\Delta n = \dfrac{60}{\mathrm{PPR} \cdot T_w} = \hl{${tn(res,2)}\un{rot/min}} \quad \text{(un impuls în plus sau în minus)}`])}</div><div class="stage" style="margin-top:12px">${sc}</div><p class="cap">Fiecare punct verde este o măsurătoare. Ele sar între valori separate exact de Δn, pentru că N poate fi doar un număr întreg.</p>`;
+}
+
+/* ===================== L4 · metoda perioadei ===================== */
+function vizT(){
+  const n=st.tn,f=st.tppr*n/60,T=1/f,M=Math.round(st.fclk*T),nm=60*st.fclk/(st.tppr*M);
+  const eT=n*st.tppr/(60*st.fclk)*100,eM=60/(st.tppr*0.1)/n*100;
+  // linia de timp a unei perioade
+  const W=760,H=150;
+  let s=`<line x1="40" y1="110" x2="720" y2="110" stroke="var(--line2)"/>`+pulses(40,720,110,56,0,2*T,T,0.5,0.15,'var(--on)');
+  const xa=40+0.15/2*680,xb=40+1.15/2*680;
+  s+=`<rect x="${xa}" y="120" width="${xb-xa}" height="16" rx="3" fill="var(--accent-soft)" stroke="var(--accent)"/>`;
+  if(M<=80)for(let k=0;k<M;k++){const x=xa+k*(xb-xa)/M;s+=`<line x1="${x}" y1="120" x2="${x}" y2="136" stroke="var(--accent)"/>`}
+  s+=K.t((xa+xb)/2,22,`se numără impulsurile de ceas între două fronturi: M = ${M}`,'t-b','middle')+K.t((xa+xb)/2,40,`T = ${T<1?nf(T*1000,3)+' ms':nf(T,3)+' s'} · ceas ${nf(st.fclk/1e6,1)} MHz`,'t-s','middle');
+  const tl=K.svg(W,H,s,'Măsurarea perioadei unui impuls');
+  // grafic erori log-log
+  const W2=760,H2=300,P={l:70,r:20,t:30,b:40};
+  const lx=v=>P.l+(Math.log10(v)-0)/(Math.log10(6000))*(W2-P.l-P.r),ly=v=>{const lv=clamp(Math.log10(v),-4,2);return P.t+(2-lv)/6*(H2-P.t-P.b)};
+  const xt=[1,10,100,1000,6000].map(v=>[v,lx(v),v]),yt=[100,1,0.01,0.0001].map(v=>[v,ly(v),v>=1?v+' %':v+' %']);
+  let g=axes(W2,H2,P,xt,yt,'turație [rot/min], scară logaritmică','eroare relativă');
+  let dm='',dt='';for(let i=0;i<=120;i++){const v=Math.pow(10,i/120*Math.log10(6000));const em=60/(st.tppr*0.1)/v*100,et=v*st.tppr/(60*st.fclk)*100;dm+=(i?'L':'M')+lx(v)+' '+ly(em);dt+=(i?'L':'M')+lx(v)+' '+ly(et)}
+  g+=`<path d="${dm}" fill="none" stroke="var(--warn)" stroke-width="3"/><path d="${dt}" fill="none" stroke="var(--accent)" stroke-width="3"/>`;
+  g+=`<line x1="${lx(n)}" y1="${P.t}" x2="${lx(n)}" y2="${H2-P.b}" stroke="var(--ink2)" stroke-dasharray="4 4"/><circle cx="${lx(n)}" cy="${ly(eM)}" r="6" fill="var(--warn)"/><circle cx="${lx(n)}" cy="${ly(eT)}" r="6" fill="var(--accent)"/>`;
+  const gx=W2-P.r-300,gy=H2-P.b-46;g+=`<rect x="${gx-8}" y="${gy-14}" width="300" height="48" rx="8" fill="var(--panel)" stroke="var(--line)"/><rect x="${gx}" y="${gy-4}" width="18" height="4" fill="var(--warn)"/><text class="t-s" x="${gx+26}" y="${gy+2}">metoda frecvenței (Tw = 100 ms)</text><rect x="${gx}" y="${gy+14}" width="18" height="4" fill="var(--accent)"/><text class="t-s" x="${gx+26}" y="${gy+20}">metoda perioadei (ceas ${nf(st.fclk/1e6,1)} MHz)</text>`;
+  const ch=K.svg(W2,H2,g,'Eroarea celor două metode în funcție de turație');
+  return {html:`<div class="stage">${tl}</div><div class="calc">${TB([String.raw`f = \dfrac{${st.tppr} \cdot ${n}}{60} = ${tn(f,3)}\un{Hz} \;\Rightarrow\; T = \dfrac{1}{f} = ${tn(T*1000,4)}\un{ms}`,String.raw`M = f_{ceas} \cdot T = ${tn(st.fclk,0)} \cdot ${tn(T,6)} \approx \hl{${M}}\ \text{tacte de ceas}`,String.raw`n = \dfrac{60\, f_{ceas}}{\mathrm{PPR} \cdot M} = \hl{${tn(nm,2)}\un{rot/min}}, \qquad \varepsilon_{\pm 1\,\text{tact}} \approx \hl{${tn(eT,4)}\,\%}`])}</div><div class="stage" style="margin-top:12px">${ch}</div><p class="cap">La turație mică, metoda perioadei este precisă, iar metoda frecvenței greșește mult (prea puține impulsuri în fereastră). La turație mare este invers. Multe module măsoară cu ambele metode și o aleg pe cea potrivită.</p>`,M,nm,eT,T,eM};
+}
+
+/* ===================== L5–L8 · encoderul incremental ===================== */
+const PPR=16,PITCH=360/PPR,HA=0.7*PITCH,HB=2.95*PITCH,HZ=-30;
+let timer=null;
+function sig(i){const q=((i%4)+4)%4,n=((i%(PPR*4))+PPR*4)%(PPR*4);return{A:[0,1,1,0][q],B:[0,0,1,1][q],Z:n===0?1:0}}
+function inc(p,n,d){
+  if(st.mode==='x1')return d>0?((!p.A&&n.A)?1:0):((p.A&&!n.A)?-1:0);
+  if(st.mode==='x2')return p.A!==n.A?d:0;
+  return(p.A!==n.A||p.B!==n.B)?d:0;
+}
+function push(mark){const s=sig(st.idx);st.samples.push({...s,mark});if(st.samples.length>72)st.samples.shift()}
+function encReset(){st.idx=4;st.count=0;st.dir='STOP';st.homing=false;st.homed=false;st.samples=[];for(let i=0;i<40;i++)push('')}
+function step(d,n){
+  n=n||1;
+  for(let k=0;k<n;k++){
+    const p=sig(st.idx);st.idx+=d;const s=sig(st.idx);
+    st.dir=d>0?'CW':'CCW';
+    const c=inc(p,s,d);st.count+=c;push(c?'c':'');
+    if(st.homing&&s.Z){st.count=0;st.homing=false;st.homed=true;st.samples[st.samples.length-1].mark='H';st.play=false;break}
+  }
+}
+const cpr=()=>st.mode==='x1'?PPR:st.mode==='x2'?PPR*2:PPR*4;
+const angle=()=>((st.idx%(PPR*4))+PPR*4)%(PPR*4)/(PPR*4)*360;
+const rpm=()=>st.play?st.speed*20/(PPR*4)*60:0;
+function disc(){
+  const cx=210,cy=200,R=150,r1=112,rz1=74,rz2=92,th=angle(),s=sig(st.idx);
+  const pol=(a,rad)=>{const t=(a-90)*Math.PI/180;return[cx+rad*Math.cos(t),cy+rad*Math.sin(t)]};
+  const arc=(a0,a1,ra,rb)=>{const[p1x,p1y]=pol(a0,rb),[p2x,p2y]=pol(a1,rb),[p3x,p3y]=pol(a1,ra),[p4x,p4y]=pol(a0,ra);const lg=a1-a0>180?1:0;return `M${p1x} ${p1y}A${rb} ${rb} 0 ${lg} 1 ${p2x} ${p2y}L${p3x} ${p3y}A${ra} ${ra} 0 ${lg} 0 ${p4x} ${p4y}Z`};
+  let g=`<circle cx="${cx}" cy="${cy}" r="${R}" fill="var(--dev)" stroke="var(--dev-line)" stroke-width="2"/>`;
+  for(let i=0;i<PPR;i++)g+=`<path d="${arc(i*PITCH+th,i*PITCH+PITCH/2+th,r1,R-8)}" fill="var(--panel)" stroke="var(--line2)" stroke-width="1"/>`;
+  g+=`<circle cx="${cx}" cy="${cy}" r="${rz2+4}" fill="none" stroke="var(--line2)" stroke-dasharray="3 4"/><path d="${arc(th+HZ-PITCH/8,th+HZ+PITCH/8,rz1,rz2)}" fill="var(--warn)" opacity=".8"/>`;
+  const [px,py]=pol(th,rz1-12);
+  g+=`<circle cx="${cx}" cy="${cy}" r="18" fill="var(--panel)" stroke="var(--dev-line)" stroke-width="2"/><line x1="${cx}" y1="${cy}" x2="${px}" y2="${py}" stroke="var(--ink)" stroke-width="4" stroke-linecap="round"/><circle cx="${cx}" cy="${cy}" r="5" fill="var(--ink)"/>`;
+  const head=(a,rad,label,on,col)=>{const[x,y]=pol(a,rad),[lx,ly]=pol(a,R+40);return `<line x1="${x}" y1="${y}" x2="${lx}" y2="${ly}" stroke="var(--dev-line)" stroke-width="1.5"/><circle cx="${x}" cy="${y}" r="7" fill="${on?col:'var(--panel)'}" stroke="${col}" stroke-width="2.5"/><rect x="${lx-32}" y="${ly-17}" width="64" height="32" rx="16" fill="${on?col:'var(--panel)'}" stroke="${col}" stroke-width="2"/><text x="${lx}" y="${ly+6}" text-anchor="middle" class="t-mono" style="fill:${on?'#fff':col};font-size:17px">${label}=${on}</text>`};
+  g+=head(HA,(r1+R-8)/2,'A',s.A,'var(--on)')+head(HB,(r1+R-8)/2,'B',s.B,'var(--off)')+head(HZ,(rz1+rz2)/2,'Z',s.Z,'var(--warn)');
+  g+=`<text class="t-mono" x="${cx}" y="${cy+R+36}" text-anchor="middle" style="font-size:18px">θ = ${th.toFixed(1)}°</text>`;
+  return K.svg(440,400,g,`Disc encoder ${PPR} fante, unghi ${th.toFixed(1)} grade`);
+}
+function analyzer(){
+  const W=520,lw=58,rh=60,rows=[['A','var(--on)'],['B','var(--off)'],['Z','var(--warn)']],N=72,sm=st.samples,n=sm.length;
+  const x=i=>lw+(i+(N-n))*(W-lw-12)/N,dx=(W-lw-12)/N,H=rows.length*rh+70;
+  let s='';
+  for(let g=0;g<=12;g++){const gx=lw+g*(W-lw-12)/12;s+=`<line x1="${gx}" y1="10" x2="${gx}" y2="${H-36}" stroke="var(--grid)"/>`}
+  rows.forEach(([k,col],ri)=>{
+    const y0=14+ri*rh,yh=y0+6,yl=y0+rh-16;
+    s+=`<text class="t-mono" x="12" y="${y0+rh/2+2}" style="fill:${col};font-size:18px">${k}</text><line x1="${lw}" y1="${yl}" x2="${W-12}" y2="${yl}" stroke="var(--line2)"/>`;
+    let d='',f='';sm.forEach((p,i)=>{const v=p[k],yy=v?yh:yl,xx=x(i);d+=(i?`L${xx} ${yy}`:`M${xx} ${yy}`)+`L${xx+dx} ${yy}`;if(v)f+=`M${xx} ${yl}V${yh}H${xx+dx}V${yl}Z`});
+    s+=`<path d="${f}" fill="${col}" opacity=".12"/><path d="${d}" fill="none" stroke="${col}" stroke-width="2.2"/>`;
+  });
+  const yc=14+3*rh+4;
+  s+=`<text class="t-s" x="8" y="${yc+12}" style="font-size:14px">contor</text>`;
+  sm.forEach((p,i)=>{if(p.mark==='c')s+=`<rect x="${x(i)}" y="${yc}" width="${Math.max(2,dx-1)}" height="14" rx="2" fill="var(--accent)"/>`;if(p.mark==='H')s+=`<rect x="${x(i)-1}" y="${yc-4}" width="4" height="22" fill="var(--bad)"/><text class="t-s t-bad" x="${x(i)+6}" y="${yc+12}" style="font-weight:700">HOME</text>`});
+  s+=`<text class="t-s" x="${lw}" y="${H-12}" style="font-size:14px">← mai vechi</text><text class="t-s" x="${W-12}" y="${H-12}" text-anchor="end" style="font-size:14px">acum →</text>`;
+  return K.svg(W,H,s,'Analizor logic cu canalele A, B, Z');
+}
+function vizEnc(){
+  const pos=st.count/cpr()*360;
+  return `<div class="enc-grid"><div class="stage">${disc()}</div><div><div class="stage">${analyzer()}</div><div class="hsc"><div><small>Numărări / tură</small><b>${cpr()}</b></div><div><small>Poziție calculată</small><b>${pos.toFixed(1)}°</b></div><div><small>Turație</small><b>${nf(rpm(),1)} rpm</b></div></div></div></div>`;
+}
+
+/* ===================== L9 · intrare standard vs HSC ===================== */
+function simInput(){
+  const f=st.fin,T=1000/f,th=T/2,Ts=st.scan,fl=st.filt,span=1000;
+  const real=Math.floor(f*span/1000);
+  let seen=0,prev=0;const samples=[];
+  const visible=th>fl&&(T-th)>fl;
+  for(let t=0.37;t<span;t+=Ts){
+    const tt=t-fl; // întârzierea filtrului
+    const v=visible&&tt>=0&&(((tt%T)+T)%T)<th?1:0;
+    if(v&&!prev)seen++;prev=v;if(t<200)samples.push([t,v]);
+  }
+  return {f,T,th,real,seen,samples,visible};
+}
+function vizInput(){
+  const r=simInput(),W=760,H=250,P={l:90,r:20,t:24,b:36},span=200;
+  const X=t=>P.l+t/span*(W-P.l-P.r);
+  let s=axes(W,H,P,[0,50,100,150,200].map(t=>[t,X(t),t+' ms']),[],'timp','');
+  s+=K.t(10,78,'semnal real','t-b')+K.t(10,96,`${r.f} Hz`,'t-s');
+  s+=pulses(P.l,W-P.r,100,46,0,span,r.T,0.5,0,'var(--on)');
+  s+=K.t(10,178,'ce vede','t-b')+K.t(10,196,'programul','t-s');
+  let d='',pv=0;r.samples.forEach(([t,v],i)=>{const x=X(t),y=v?150:196;d+=(i?`L${x} ${pv?150:196}L${x} ${y}`:`M${x} ${y}`);pv=v;s+=`<circle cx="${x}" cy="${v?150:196}" r="3.2" fill="var(--accent)"/>`});
+  d+=`L${W-P.r} ${pv?150:196}`;
+  s+=`<path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2.2"/>`;
+  s+=K.t(P.l,H-4,`puncte = citirea intrării la fiecare ciclu de program (${st.scan} ms)`,'t-s');
+  const lost=r.real?Math.max(0,(r.real-r.seen)/r.real*100):0;
+  return {html:`<div class="stage">${K.svg(W,H,s,'Impulsuri reale comparate cu eșantionarea programului')}</div><div class="calc">impulsuri reale într-o secundă: <em>${r.real}</em> · văzute de program: <em>${r.seen}</em> · numărător rapid (HSC): <em>${r.real}</em><br>durata unui impuls: ${nf(r.th,2)} ms · filtru de intrare: ${st.filt} ms ${r.visible?'':'→ impulsul este mai scurt decât filtrul și nu trece deloc'}<br>regula pentru o intrare normală:${TB([String.raw`f_{max} \approx \dfrac{1}{2\,(T_{ciclu} + T_{filtru})} = \dfrac{1}{2\,(${st.scan} + ${tn(st.filt,1)})\un{ms}} = \hl{${tn(1000/(2*(st.scan+st.filt)),1)}\un{Hz}}`])}</div>`,...r,lost};
+}
+
+/* ===================== L10 · lungime pe transportor ===================== */
+function lres(){return Math.PI*st.dmm/(st.lppr*(st.lmode==='x4'?4:1))}
+function tickConv(dt){
+  if(!st.run)return;
+  const v=st.vmin*1000/60; // mm/s
+  st.stripX+=v*dt;
+  if(st.knife>0){st.knife-=dt;return}
+  st.pos+=v*dt;
+  st.lacc=(st.lacc||0)+dt*1000;
+  if(st.lacc>=st.lscan){ // verificare la fiecare ciclu de program
+    st.lacc=0;
+    const counts=Math.floor(st.pos/lres());
+    if(counts*lres()>=st.target){st.cuts.push(st.pos);if(st.cuts.length>8)st.cuts.shift();st.pos=0;st.knife=0.25}
+  }
+}
+function vizConv(){
+  const res=lres(),counts=Math.floor(st.pos/res),W=760,H=240;
+  let s=`<rect x="30" y="120" width="700" height="34" rx="17" fill="var(--sunken)" stroke="var(--dev-line)" stroke-width="2"/>`;
+  for(let i=0;i<14;i++){const x=40+((i*52+st.stripX*0.4)%700);s+=`<line x1="${x}" y1="124" x2="${x-10}" y2="150" stroke="var(--line2)" stroke-width="2"/>`}
+  const kx=560,pl=Math.min(1,st.pos/st.target);
+  s+=`<rect x="${kx-pl*460}" y="98" width="${pl*460}" height="22" fill="#3b82f6" opacity=".55"/><rect x="${kx-460}" y="98" width="460" height="22" fill="none" stroke="var(--line2)" stroke-dasharray="5 4"/>`;
+  s+=K.t(kx-230,90,`material: ${nf(st.pos,1)} / ${st.target} mm`,'t-s','middle');
+  s+=`<rect x="${kx-6}" y="${st.knife>0?96:44}" width="12" height="48" rx="2" fill="${st.knife>0?'var(--bad)':'var(--dev-line)'}"/>`+K.t(kx+14,60,'cuțit','t-s');
+  // roată de măsură
+  const wa=(st.stripX/(Math.PI*st.dmm))*360;
+  s+=`<circle cx="180" cy="196" r="34" class="box"/><line x1="180" y1="196" x2="${180+30*Math.cos(wa*Math.PI/180)}" y2="${196+30*Math.sin(wa*Math.PI/180)}" stroke="var(--ink)" stroke-width="3"/>`+K.t(226,196,`roată Ø${st.dmm} mm + encoder ${st.lppr} PPR`,'t-s')+K.t(226,214,`${nf(res,3)} mm / numărare`,'t-s');
+  const cuts=st.cuts.map(c=>`<span style="color:${Math.abs(c-st.target)>2?'var(--warn)':'var(--on)'}">${nf(c,1)} mm</span>`).join('');
+  return `<div class="stage">${K.svg(W,H,s,'Transportor cu roată de măsură și cuțit')}</div><div class="calc">${TB([String.raw`\text{rezoluție} = \dfrac{\pi D}{\mathrm{PPR} \cdot k} = \dfrac{\pi \cdot ${st.dmm}}{${st.lppr} \cdot ${st.lmode==='x4'?4:1}} = \hl{${tn(res,4)}\un{mm}}`,String.raw`L = N_{HSC} \cdot \text{rezoluție} = ${counts} \cdot ${tn(res,4)} = \hl{${tn(counts*res,1)}\un{mm}}`,String.raw`\Delta L_{max} = v \cdot T_{ciclu} = ${tn(st.vmin/60*1000,1)}\un{mm/s} \cdot ${st.lscan}\un{ms} = \hl{${tn(st.vmin/60*st.lscan,2)}\un{mm}} \quad \text{(întârzierea comenzii de tăiere)}`])}</div><div class="eyebrow" style="margin-top:12px">Ultimele tăieri</div><div class="hist">${cuts||'<span>încă nicio tăiere</span>'}</div>`;
+}
+
+/* ===================== L11 · encoder absolut, cod Gray ===================== */
+const gray=v=>v^(v>>1),ungray=g=>{let b=g;for(let s=1;s<4;s<<=1)b^=b>>s;return b&15};
+const OFF=[0,0.8,-1,0.5];
+function readAbs(th){
+  let code=0;
+  for(let k=0;k<4;k++){
+    const a=((th+OFF[k]*st.mis)%360+360)%360,p=Math.floor(a/22.5);
+    const c=st.code==='gray'?gray(p):p;
+    if((c>>k)&1)code|=1<<k;
+  }
+  return {code,pos:st.code==='gray'?ungray(code):code};
+}
+function tickAbs(dt){
+  if(!st.sweep)return;
+  st.theta=(st.theta+9*dt)%360;
+  const tp=Math.floor(st.theta/22.5),r=readAbs(st.theta);
+  if(r.pos!==tp&&r.pos!==((tp+15)%16)&&r.pos!==((tp+1)%16)){if(!st.glitch.length||st.glitch[st.glitch.length-1].t!==tp)st.glitch.push({t:tp,r:r.pos});if(st.glitch.length>8)st.glitch.shift()}
+}
+function vizAbs(){
+  const cx=200,cy=200,th=st.theta,tp=Math.floor(th/22.5),r=readAbs(th);
+  const pol=(a,rad)=>{const t=(a-90)*Math.PI/180;return[cx+rad*Math.cos(t),cy+rad*Math.sin(t)]};
+  const arc=(a0,a1,ra,rb)=>{const[p1x,p1y]=pol(a0,rb),[p2x,p2y]=pol(a1,rb),[p3x,p3y]=pol(a1,ra),[p4x,p4y]=pol(a0,ra);return `M${p1x} ${p1y}A${rb} ${rb} 0 0 1 ${p2x} ${p2y}L${p3x} ${p3y}A${ra} ${ra} 0 0 0 ${p4x} ${p4y}Z`};
+  let g=`<circle cx="${cx}" cy="${cy}" r="172" fill="var(--dev)" stroke="var(--dev-line)" stroke-width="2"/>`;
+  for(let p=0;p<16;p++){const c=st.code==='gray'?gray(p):p;for(let k=0;k<4;k++){if((c>>k)&1){const r0=60+(3-k)*27;g+=`<path d="${arc(p*22.5-th,(p+1)*22.5-th,r0,r0+24)}" fill="var(--accent)" opacity="${.45+k*.12}"/>`}}}
+  for(let k=0;k<4;k++){const [x,y]=pol(OFF[k]*st.mis*4,72+(3-k)*27);g+=`<circle cx="${x}" cy="${y}" r="6" fill="${(r.code>>k)&1?'var(--on)':'var(--panel)'}" stroke="var(--ink)" stroke-width="2"/>`}
+  g+=`<line x1="${cx}" y1="${cy-50}" x2="${cx}" y2="8" stroke="var(--warn)" stroke-width="2" stroke-dasharray="4 3"/><circle cx="${cx}" cy="${cy}" r="40" fill="var(--panel)" stroke="var(--dev-line)" stroke-width="2"/><text class="t-mono" x="${cx}" y="${cy+6}" text-anchor="middle" style="font-size:18px">${tp}</text>`;
+  const discS=K.svg(400,400,g,'Disc absolut cu 4 piste');
+  const rows=[...Array(16).keys()].map(p=>{const b=p.toString(2).padStart(4,'0'),gy=gray(p).toString(2).padStart(4,'0');return `<tr style="${p===tp?'background:var(--accent-soft);font-weight:700':''}"><td class="mono" style="padding:3px 10px">${p}</td><td class="mono" style="padding:3px 10px">${b}</td><td class="mono" style="padding:3px 10px">${gy}</td></tr>`}).join('');
+  const gl=st.glitch.map(x=>`<span style="color:var(--bad)">${x.t}→ citit ${x.r}</span>`).join('');
+  return `<div class="enc-grid"><div class="stage">${discS}</div><div><table class="tbl" style="font-size:12.5px"><thead><tr><th>Poziție</th><th>Binar</th><th>Gray</th></tr></thead><tbody>${rows}</tbody></table></div></div><div class="calc">cod citit: <em>${r.code.toString(2).padStart(4,'0')}</em> → poziție decodată <em>${r.pos}</em> · poziție reală <em>${tp}</em> ${r.pos!==tp?'<span style="color:var(--warn)">(la tranziție)</span>':''}</div><div class="eyebrow" style="margin-top:12px">Citiri greșite detectate la trecerea între sectoare</div><div class="hist">${gl||'<span>nicio citire greșită</span>'}</div>`;
+}
+
+/* ===================== lecții ===================== */
+const lessons=[
+  {nav:'De ce feedback?',sub:'Buclă deschisă / închisă',kicker:'Motivație',title:'De ce are nevoie PLC-ul de un encoder?',lead:'Un PLC care trimite doar o referință de viteză nu știe ce face motorul în realitate. Pune sarcină pe motor și compară.',tag:'Buclă deschisă vs. închisă',
+   theory:['În buclă deschisă, PLC-ul trimite convertizorului o referință (de exemplu 1200 rot/min) și presupune că motorul o urmează. Sub sarcină, motorul asincron alunecă, iar turația reală scade. PLC-ul nu observă nimic: „crede” în continuare că merge cu 1200.','Cu un encoder, turația reală se întoarce în PLC (feedback). Un regulator PI compară referința cu măsura și corectează comanda până când eroarea dispare. Fără măsură nu există reglare, poziționare precisă sau protecție la blocare.','Același lucru apare la poziționare: un transportor oprit „după timp” nu se oprește la aceeași lungime dacă viteza variază. Măsurând deplasarea, PLC-ul se oprește exact unde trebuie.'],
+   formula:'buclă închisă: u = n_ref + Kp · e + Ki · ∫e dt,   e = n_ref − n_măsurat',tex:[String.raw`u = n_{ref} + K_p\, e + K_i \int e\,dt`,String.raw`e = n_{ref} - n_{\text{măsurat}}`],
+   steps:['În buclă deschisă, crește sarcina la 80 % și urmărește diferența dintre linia verde și cea portocalie.','Comută pe „Buclă închisă cu encoder” și repetă.','Apasă „Treaptă de sarcină” și urmărește cum regulatorul aduce turația înapoi.'],
+   q:'De ce, în buclă deschisă, PLC-ul nu poate corecta scăderea turației sub sarcină?',a:['Pentru că nu primește nicio măsură a turației reale','Pentru că motorul nu poate fi comandat','Pentru că sarcina nu influențează turația'],ok:0,why:'Fără măsură (feedback), PLC-ul nu are de unde ști că turația reală diferă de referință.'},
+  {nav:'Mișcare → impulsuri',sub:'Roată dințată · f = Z·n/60',kicker:'Principiul măsurării',title:'Cum se transformă mișcarea în impulsuri',lead:'Cel mai simplu traductor de turație: o roată cu Z dinți și un senzor inductiv. Fiecare dinte produce un impuls.',tag:'f = Z · n / 60',
+   theory:['Când un dinte trece prin fața senzorului inductiv, ieșirea lui devine 1; în golul dintre dinți revine la 0. La o rotație completă apar exact Z impulsuri.','Frecvența impulsurilor este proporțională cu turația: f = Z · n / 60. Invers, dacă PLC-ul măsoară frecvența, află turația: n = 60 · f / Z.','Encoderul este aceeași idee, mult rafinată: în loc de 12 dinți are sute sau mii de fante, un cap optic sau magnetic și, de obicei, două canale pentru sens.'],
+   formula:'f [Hz] = Z · n [rot/min] / 60      n = 60 · f / Z',tex:[String.raw`f\,[\mathrm{Hz}] = \dfrac{Z \cdot n\,[\mathrm{rot/min}]}{60}`,String.raw`n = \dfrac{60\, f}{Z}`],
+   steps:['Setează 12 dinți și 600 rot/min: calculează f, apoi verifică.','Dublează turația și urmărește cum se înjumătățește perioada T.','Mărește numărul de dinți: la aceeași turație obții mai multe impulsuri, deci o măsură mai fină.'],
+   q:'O roată cu 30 de dinți se rotește cu 1200 rot/min. Ce frecvență vede senzorul?',a:['40 Hz','600 Hz','36 000 Hz'],ok:1,why:'f = 30 · 1200 / 60 = 600 Hz.'},
+  {nav:'Viteza: metoda frecvenței',sub:'Numărare în fereastră',kicker:'Calculul vitezei (1)',title:'Viteza din numărul de impulsuri într-un timp fix',lead:'PLC-ul numără impulsurile într-o fereastră de timp Tw și calculează turația. Simplu, dar cu o limită de rezoluție.',tag:'n = N · 60 / (PPR · Tw)',
+   theory:['Metoda frecvenței (metoda M): un numărător adună impulsurile timp de Tw (de exemplu 100 ms). La final, n = N · 60 / (PPR · Tw), apoi contorul pornește din nou.','Pentru că N este întreg, rezultatul sare în trepte de Δn = 60 / (PPR · Tw). Exemplu: 100 PPR și Tw = 100 ms dau Δn = 6 rot/min. La 1000 rot/min eroarea este 0,6 %; la 30 rot/min, 20 %.','Rezoluția se îmbunătățește cu mai multe impulsuri pe tură sau cu o fereastră mai lungă, dar fereastra lungă face măsura mai lentă (o valoare nouă doar la fiecare Tw).'],
+   formula:'n = N · 60 / (PPR · Tw)      Δn = 60 / (PPR · Tw)',tex:[String.raw`n = \dfrac{N \cdot 60}{\mathrm{PPR} \cdot T_w}`,String.raw`\Delta n = \dfrac{60}{\mathrm{PPR} \cdot T_w}`],
+   steps:['Cu 100 PPR și Tw = 100 ms, lasă măsurătorile automate și urmărește cum sar valorile.','Coboară turația la 30 rot/min: eroarea relativă devine mare.','Mărește Tw la 1 s sau PPR la 1024 și compară Δn.'],
+   q:'Un encoder de 100 PPR; în Tw = 100 ms se numără 150 de impulsuri. Care este turația?',a:['150 rot/min','900 rot/min','1500 rot/min'],ok:1,why:'n = 150 · 60 / (100 · 0,1) = 900 rot/min.'},
+  {nav:'Viteza: metoda perioadei',sub:'Măsurarea timpului',kicker:'Calculul vitezei (2)',title:'Viteza din durata dintre două impulsuri',lead:'La turații mici se măsoară timpul dintre două fronturi cu un ceas rapid. Compară erorile celor două metode.',tag:'n = 60 · f_ceas / (PPR · M)',
+   theory:['Metoda perioadei (metoda T): un ceas intern de frecvență mare (de exemplu 1 MHz) numără tacte între două fronturi consecutive. Cu M tacte, perioada este T = M / f_ceas, iar n = 60 · f_ceas / (PPR · M).','Eroarea este de ±1 tact, deci relativ mică atunci când perioada este lungă (turație mică). La turație mare, M scade și eroarea crește. Dezavantaj: la turații foarte mici trebuie așteptată o perioadă întreagă pentru o valoare nouă.','Concluzie practică: metoda frecvenței este bună la turații mari, metoda perioadei la turații mici. Modulele tehnologice (de exemplu TM Count) oferă ambele moduri sau le combină.'],
+   formula:'n = 60 · f_ceas / (PPR · M)      eroare ≈ n · PPR / (60 · f_ceas)',tex:[String.raw`n = \dfrac{60\, f_{ceas}}{\mathrm{PPR} \cdot M}`,String.raw`\varepsilon \approx \dfrac{n \cdot \mathrm{PPR}}{60\, f_{ceas}}`],
+   steps:['La 10 rot/min, compară cele două puncte pe grafic: care metodă are eroare mai mică?','Crește turația spre 6000 rot/min și găsește zona în care curbele se încrucișează.','Schimbă ceasul la 10 MHz și observă cum coboară curba metodei perioadei.'],
+   q:'Ce metodă este mai potrivită pentru a măsura 5 rot/min cu un encoder de 100 PPR?',a:['Metoda frecvenței cu Tw = 10 ms','Metoda perioadei, cu ceas rapid','Ambele dau aceeași precizie'],ok:1,why:'La 5 rot/min apar doar 8,3 impulsuri/s; într-o fereastră scurtă nu se numără aproape nimic, dar perioada lungă se măsoară foarte precis.'},
+  {nav:'Encoderul incremental',sub:'Disc, PPR, rezoluție',kicker:'Construcție',title:'Encoderul incremental: construcție și rezoluție',lead:'Un disc cu fante, o sursă de lumină și fotodetectoare. Rotește discul pas cu pas și numără impulsurile.',tag:'16 PPR (didactic)',
+   theory:['Encoderul optic are un LED, un disc cu fante (sau o mască) și fotodetectoare. Electronica integrată transformă lumina în semnale dreptunghiulare A, B și Z. Encoderele magnetice folosesc un magnet și senzori Hall și rezistă mai bine la praf și vibrații.','PPR (pulses per revolution) dă rezoluția: cu 1024 PPR, un impuls înseamnă 0,35°. Ieșirile sunt de tip HTL (10–30 V, potrivite direct pentru intrările de 24 V) sau TTL / RS-422 (5 V diferențial, pentru frecvențe mari și cabluri lungi).','Aici discul are 16 fante, ca să se poată vedea; principiul este același.'],
+   formula:'rezoluție unghiulară = 360° / PPR      poziție = impulsuri / PPR · 360°',tex:[String.raw`\Delta\theta = \dfrac{360^{\circ}}{\mathrm{PPR}}`,String.raw`\theta = \dfrac{N_{\text{impulsuri}}}{\mathrm{PPR}} \cdot 360^{\circ}`],
+   steps:['Apasă „+ pas” și urmărește capetele A și B pe disc.','Fă o tură completă și verifică: contorul arată 16.','Calculează: câte grade are un impuls la 16 PPR? Dar la 1024 PPR?'],
+   q:'Ce rezoluție unghiulară are un encoder de 1000 PPR în modul x1?',a:['0,36°','1°','3,6°'],ok:0,why:'360° / 1000 = 0,36° pe impuls.'},
+  {nav:'A și B în cuadratură',sub:'Sensul de rotație',kicker:'Sens',title:'Canalele A și B: de unde știm sensul',lead:'Un singur canal dă viteza, dar nu și sensul. Al doilea canal, decalat cu 90°, rezolvă problema.',tag:'Cuadratură A/B',
+   theory:['Canalele A și B citesc aceeași pistă, decalate cu un sfert de perioadă (90° electric), deci nu comută niciodată simultan.','Ordinea fronturilor dă sensul: în sens orar A crește înaintea lui B; în sens antiorar B crește înaintea lui A. Numărătorul adună într-un sens și scade în celălalt.','Fără canalul B, o vibrație înainte-înapoi pe marginea unei fante ar fi numărată ca mișcare continuă.'],
+   steps:['Pornește rotirea în sens orar și urmărește analizorul.','Schimbă sensul și compară ordinea fronturilor.','Urmărește contorul: în sens antiorar scade.'],
+   q:'Cum recunoaște PLC-ul sensul de rotație?',a:['După amplitudinea impulsurilor','După ordinea fronturilor dintre A și B','După impulsul Z'],ok:1,why:'Sensul rezultă din relația de fază dintre A și B.'},
+  {nav:'Impulsul Z și homing',sub:'Referința',kicker:'Referință',title:'Canalul Z și referențierea (homing)',lead:'Encoderul incremental nu știe unde se află după pornire. Impulsul Z, o dată pe tură, dă punctul de referință.',tag:'Index · 1 / tură',
+   theory:['Canalul Z se activează o singură dată pe rotație, printr-o fantă separată (marcată cu galben).','Procedura de homing rotește axa până la impulsul Z (de obicei combinat cu un senzor de referință mecanic, pentru că Z apare la fiecare tură) și pune contorul la zero.','După homing, contorul arată poziția absolută până la următoarea pierdere a alimentării.'],
+   steps:['Apasă „Homing la Z”.','Urmărește contorul până apare indexul și se resetează.','Fă apoi câteva pași și verifică poziția raportată.'],
+   q:'De ce un encoder incremental are nevoie de homing după pornire?',a:['Pentru că pierde poziția când rămâne fără alimentare','Pentru că nu poate număra impulsuri','Pentru că Z apare doar la pornire'],ok:0,why:'Encoderul incremental numără doar diferențe; punctul de pornire trebuie stabilit prin referențiere.'},
+  {nav:'Decodare x1 x2 x4',sub:'Rezoluție logică',kicker:'Numărare',title:'Numărare x1, x2 și x4',lead:'Aceleași două canale dau de 2 sau 4 ori mai multe numărări dacă se folosesc toate fronturile.',tag:'x1 · x2 · x4',
+   theory:['x1 numără doar frontul crescător al lui A; x2, ambele fronturi ale lui A; x4, toate fronturile lui A și B.','Un encoder de 1024 PPR dă 4096 de numărări pe tură în x4. Atenție: frecvența de numărare crește de patru ori, iar modulul trebuie să o suporte.'],
+   formula:'numărări / tură = PPR · {1, 2, 4}',tex:[String.raw`\text{numărări/tură} = \mathrm{PPR} \cdot \{1,\ 2,\ 4\}`],
+   steps:['Resetează și fă o tură în x1.','Repetă în x2 și x4 și compară contorul.','Urmărește marcajele „contor” pe analizor.'],
+   q:'Un encoder de 500 PPR este citit în x4. Câte numărări pe tură se obțin?',a:['500','1000','2000'],ok:2,why:'500 · 4 = 2000 numărări pe tură.'},
+  {nav:'Intrare normală vs. HSC',sub:'Impulsuri pierdute',kicker:'Limite hardware',title:'De ce nu ajunge o intrare digitală obișnuită',lead:'Programul citește intrările o dată pe ciclu, iar filtrul de intrare taie impulsurile scurte. Crește frecvența și vezi ce se pierde.',tag:'Scan · filtru · HSC',
+   theory:['O intrare digitală normală este citită o dată pe ciclu de program (de exemplu la 10 ms) și trece printr-un filtru (tipic 3,2–6,4 ms). Un impuls care durează mai puțin decât filtrul nu ajunge în program; unul care începe și se termină între două citiri este pierdut.','Regula practică: frecvența maximă numărabilă din program este de ordinul 1 / (2 · (T_ciclu + filtru)), adică zeci de Hz. Un encoder de 1024 PPR la 1500 rot/min generează 25,6 kHz.','Soluția este numărătorul rapid (HSC): hardware dedicat care numără independent de ciclul programului, pe intrări rapide fără filtru lung (la S7-1200, până la zeci sau sute de kHz, în funcție de intrare și de placa de semnal). Programul citește doar valoarea contorului.'],
+   formula:'f_encoder = PPR · n / 60      f_max(program) ≈ 1 / (2 · (T_ciclu + T_filtru))',tex:[String.raw`f_{enc} = \dfrac{\mathrm{PPR} \cdot n}{60}`,String.raw`f_{max,\,\text{program}} \approx \dfrac{1}{2\,(T_{ciclu} + T_{filtru})}`],
+   steps:['Pornește de la 10 Hz: programul vede toate impulsurile.','Crește la 50–100 Hz: urmărește cum punctele de citire ratează impulsuri.','Coboară filtrul la 0,2 ms și ciclul la 2 ms; apoi calculează frecvența unui encoder real și compară.'],
+   q:'De ce un numărător HSC poate număra impulsuri pe care programul nu le vede?',a:['Pentru că numără în hardware, independent de ciclul programului','Pentru că mărește tensiunea impulsurilor','Pentru că oprește programul la fiecare impuls'],ok:0,why:'HSC numără fronturile direct în hardware; programul citește doar rezultatul.'},
+  {nav:'Aplicație: tăiere la lungime',sub:'Roată de măsură',kicker:'Aplicație',title:'Măsurarea lungimii pe un transportor',lead:'O roată de măsură cu encoder apasă pe material. PLC-ul transformă impulsurile în milimetri și comandă cuțitul.',tag:'mm / impuls',
+   theory:['Roata de măsură se rotește odată cu materialul. O tură înseamnă π · D milimetri, iar o numărare înseamnă π · D / (PPR · factor). Exemplu: Ø100 mm, 500 PPR, x4 → 0,157 mm pe numărare.','Dacă programul verifică lungimea o dată pe ciclu, comanda de tăiere poate întârzia până la un ciclu: la 60 m/min (1 mm/ms) și 10 ms de ciclu, eroarea ajunge la 10 mm. De aceea se folosesc ieșiri comandate direct de HSC (funcția de comparare), fără a aștepta programul.','Alunecarea roții, uzura și diametrul real influențează precizia; în practică, factorul mm/impuls se calibrează pe o lungime cunoscută.'],
+   formula:'rezoluție = π · D / (PPR · factor)      eroare de ciclu ≤ v · T_ciclu',tex:[String.raw`\text{rezoluție} = \dfrac{\pi D}{\mathrm{PPR} \cdot k}`,String.raw`e_{ciclu} \le v \cdot T_{ciclu}`],
+   steps:['Pornește transportorul cu 20 m/min și urmărește lungimile tăiate.','Crește viteza la 60 m/min și ciclul la 20 ms: tăieturile devin mai lungi și variabile.','Coboară ciclul la 1 ms (efectul unei comparări hardware) și compară.'],
+   q:'Ø100 mm, 1000 PPR, mod x1. Ce lungime corespunde unui impuls?',a:['≈ 0,079 mm','≈ 0,314 mm','≈ 3,14 mm'],ok:1,why:'π · 100 / 1000 ≈ 0,314 mm.'},
+  {nav:'Encoder absolut și cod Gray',sub:'Poziție la pornire',kicker:'Encoder absolut',title:'Encoderul absolut și codul Gray',lead:'Encoderul absolut citește direct poziția, fără homing. Vezi de ce pistele se codifică în cod Gray.',tag:'4 biți · 16 poziții',
+   theory:['Un encoder absolut are mai multe piste concentrice; fiecare pistă dă un bit al poziției. La pornire, poziția se citește imediat, fără referențiere. Variantele multi-turn numără și turele. Se citesc de obicei prin SSI, PROFINET sau alt protocol, nu impuls cu impuls.','Capetele de citire nu sunt perfect aliniate. În cod binar, la trecerea 7 → 8 (0111 → 1000) se schimbă patru biți deodată; dacă se schimbă la unghiuri ușor diferite, pentru o clipă se pot citi valori complet greșite (de exemplu 15 sau 0).','În codul Gray, două poziții vecine diferă printr-un singur bit, deci o citire la tranziție dă fie poziția veche, fie pe cea nouă, niciodată una falsă.'],
+   formula:'Gray = binar XOR (binar >> 1)',tex:[String.raw`G = B \oplus (B \gg 1)`],
+   steps:['În cod binar, pornește baleierea și urmărește citirile greșite.','Mărește nealinierea capetelor și observă că erorile se înmulțesc.','Comută pe cod Gray și repetă: citirile greșite dispar.'],
+   q:'De ce se folosește codul Gray pe discurile encoderelor absolute?',a:['Pentru că între poziții vecine se schimbă un singur bit','Pentru că ocupă mai puțini biți','Pentru că mărește turația maximă'],ok:0,why:'Cu un singur bit schimbat, nealinierea capetelor nu poate produce valori false.'}
+];
+
+PLCLab.module({
+  num:3,title:'Encodere și măsurarea vitezei',
+  railNote:'Modulul 03 · de ce avem nevoie de feedback, cum calculăm viteza din impulsuri, encodere incrementale și absolute, numărătoare rapide.',
+  disclaimer:'Modelele (motor, regulator, intrări, transportor) sunt simplificate pentru învățare. Frecvențele maxime, filtrele și modurile de măsurare reale se iau din manualul CPU-ului și al modulului de numărare.',
+  lessons,
+  build(ctx){
+    const ui=ctx.ui;let L=0;
+    ctx.lab.innerHTML=`<div class="kpis" id="kpis"></div><div class="lab"><section class="card"><div class="card-h"><div><h2 id="vt"></h2><small id="vs"></small></div><span class="chip" id="chip"></span></div><div class="card-b" id="viz"></div></section><section class="card"><div class="card-h"><div><h2>Comenzi</h2><small id="cs">Parametri ai simulării</small></div></div><div id="ctl"></div></section></div>`;
+    const $=id=>ctx.lab.querySelector('#'+id);
+    const titles=[['Motor, convertizor și sarcină','Turația în timp, cu și fără encoder'],['Roată dințată și senzor','Impulsurile senzorului inductiv'],['Metoda frecvenței','Numărare în fereastră de timp'],['Metoda perioadei','Măsurarea timpului dintre fronturi'],['Encoder și analizor logic','Disc cu 16 fante · canale A, B, Z'],['Encoder și analizor logic','Ordinea fronturilor A / B'],['Encoder și analizor logic','Indexul Z și referențierea'],['Encoder și analizor logic','Modurile de numărare'],['Intrare digitală eșantionată','Primele 200 ms din fiecare secundă'],['Transportor cu tăiere la lungime','Roată de măsură, HSC, cuțit'],['Encoder absolut cu 4 piste','Cod binar și cod Gray']];
+    const sld=(key,label,min,max,stepv,val,fmt)=>`<div class="ctl"><div class="ctl-l"><span>${label}</span><b data-lb="${key}">${fmt(val)}</b></div><input type="range" min="${min}" max="${max}" step="${stepv}" value="${val}" data-sl="${key}" aria-label="${label}"></div>`;
+    const FMT={sp:v=>v+' rot/min',load:v=>v+' %',teeth:v=>v+' dinți',wn:v=>v+' rot/min',mn:v=>v+' rot/min',tnl:v=>nf(Math.round(Math.pow(10,v/100*Math.log10(6000))),0)+' rot/min',fin:v=>v+' Hz',vmin:v=>v+' m/min',target:v=>v+' mm',mis:v=>nf(v,1)+'°',speed:v=>v+' pași / ciclu'};
+    function paint(){
+      let v='',k='',chip='',ch='';
+      if(L===0){v=vizMotor();const e=st.sp-st.n;k=ui.kpi('Referință',st.sp+' rpm','acc')+ui.kpi('Turație reală',nf(st.n,0)+' rpm','on')+ui.kpi('Ce știe PLC-ul',st.closed?nf(st.n,0)+' rpm (măsurat)':st.sp+' rpm (presupus)',st.closed?'':'warn')+ui.kpi('Eroare',nf(e,0)+' rpm',Math.abs(e)>30?'bad':'on');chip=st.closed?'buclă închisă':'buclă deschisă';ch=st.closed?'on':'warn'}
+      if(L===1){v=vizWheel();const f=st.teeth*st.wn/60;k=ui.kpi('Impulsuri / tură',String(st.teeth))+ui.kpi('Frecvență',nf(f,1)+' Hz','acc')+ui.kpi('Perioadă',f?nf(1000/f,2)+' ms':'—')+ui.kpi('Impulsuri / minut',nf(st.teeth*st.wn,0));chip='senzor inductiv'}
+      if(L===2){v=vizM();const r=st.last||{N:0,n:0},Tw=st.tw/1000,res=60/(st.mppr*Tw);k=ui.kpi('Frecvență',nf(st.mppr*st.mn/60,1)+' Hz')+ui.kpi('Numărat N',String(r.N),'acc')+ui.kpi('Turație măsurată',nf(r.n,1)+' rpm','on')+ui.kpi('Rezoluție Δn',nf(res,2)+' rpm',res/st.mn>0.05?'bad':'')+ui.kpi('Eroare max.',st.mn?nf(res/st.mn*100,2)+' %':'—',res/st.mn>0.05?'bad':'');chip=st.auto?'măsurare continuă':'manual';ch=st.auto?'on':''}
+      if(L===3){const r=vizT();v=r.html;k=ui.kpi('Perioadă T',r.T<1?nf(r.T*1000,3)+' ms':nf(r.T,2)+' s')+ui.kpi('Tacte M',String(r.M),'acc')+ui.kpi('Turație măsurată',nf(r.nm,2)+' rpm','on')+ui.kpi('Eroare perioadă',nf(r.eT,4)+' %',r.eT>1?'bad':'on')+ui.kpi('Eroare frecvență',nf(r.eM,3)+' %',r.eM>1?'bad':'on');chip=r.eT<r.eM?'perioada câștigă':'frecvența câștigă'}
+      if(L>=4&&L<=7){v=vizEnc();const s=sig(st.idx);k=ui.kpi('Canal A',String(s.A),s.A?'on':'')+ui.kpi('Canal B',String(s.B),s.B?'acc':'')+ui.kpi('Index Z',String(s.Z),s.Z?'warn':'')+ui.kpi('Direcție',st.dir)+ui.kpi('Contor CV',String(st.count),'acc');chip=st.play?`${nf(rpm(),1)} rot/min`:'manual';ch=st.play?'on':''}
+      if(L===8){const r=vizInput();v=r.html;k=ui.kpi('Frecvență',st.fin+' Hz')+ui.kpi('Impulsuri reale / s',String(r.real))+ui.kpi('Văzute de program',String(r.seen),r.seen<r.real?'bad':'on')+ui.kpi('Numărate de HSC',String(r.real),'on')+ui.kpi('Pierdute',nf(r.lost,0)+' %',r.lost>0?'bad':'on');chip=r.lost>0?'impulsuri pierdute':'fără pierderi';ch=r.lost>0?'bad':'on'}
+      if(L===9){v=vizConv();const res=lres(),last=st.cuts.length?st.cuts[st.cuts.length-1]:null;k=ui.kpi('mm / numărare',nf(res,4),'acc')+ui.kpi('Contor HSC',String(Math.floor(st.pos/res)))+ui.kpi('Lungime curentă',nf(st.pos,1)+' mm')+ui.kpi('Ultima tăiere',last?nf(last,1)+' mm':'—')+ui.kpi('Abatere',last?'+'+nf(last-st.target,1)+' mm':'—',last&&last-st.target>2?'warn':'on');chip=st.run?'în funcțiune':'oprit';ch=st.run?'on':''}
+      if(L===10){v=vizAbs();const r=readAbs(st.theta),tp=Math.floor(st.theta/22.5);k=ui.kpi('Poziție reală',String(tp))+ui.kpi('Cod citit',r.code.toString(2).padStart(4,'0'),'acc')+ui.kpi('Poziție decodată',String(r.pos),r.pos===tp?'on':'warn')+ui.kpi('Citiri false',String(st.glitch.length),st.glitch.length?'bad':'on');chip=st.code==='gray'?'cod Gray':'cod binar';ch=st.code==='gray'?'on':'warn'}
+      $('kpis').innerHTML=k;$('viz').innerHTML=v;$('chip').textContent=chip;$('chip').className='chip '+ch;
+    }
+    function renderCtl(){
+      let h='';
+      if(L===0){h+=ui.ctl('Regim de funcționare',ui.seg('closed',[['0','Buclă deschisă'],['1','Buclă închisă cu encoder']],st.closed?'1':'0'))+sld('sp','Referință de turație',0,1500,50,st.sp,FMT.sp)+sld('load','Sarcină pe motor',0,100,5,st.load,FMT.load)+ui.ctl('Perturbații',`<div class="btns grid2"><button type="button" class="btn" data-a="loadstep">Treaptă de sarcină +40 %</button><button type="button" class="btn" data-a="loadoff">Fără sarcină</button></div>`)}
+      if(L===1){h+=sld('teeth','Număr de dinți Z',1,60,1,st.teeth,FMT.teeth)+sld('wn','Turație',0,3000,50,st.wn,FMT.wn)+ui.ctl('Exemple',`<div class="btns"><button type="button" class="btn sm" data-a="w1">12 dinți · 600 rpm</button><button type="button" class="btn sm" data-a="w2">30 dinți · 1200 rpm</button><button type="button" class="btn sm" data-a="w3">60 dinți · 3000 rpm</button></div>`)}
+      if(L===2){h+=sld('mn','Turația reală',0,3000,10,st.mn,FMT.mn)+ui.ctl('Impulsuri pe tură (PPR)',ui.seg('mppr',[[16,'16'],[100,'100'],[1024,'1024']],st.mppr))+ui.ctl('Fereastra Tw',ui.seg('tw',[[10,'10 ms'],[100,'100 ms'],[1000,'1 s']],st.tw))+ui.ctl('Măsurare',`<div class="btns grid2"><button type="button" class="btn pri" data-a="meas">Măsoară acum</button><button type="button" class="btn ${st.auto?'on':''}" data-a="auto">${st.auto?'⏸ Oprește automat':'⏵ Automat'}</button></div>`)}
+      if(L===3){h+=sld('tnl','Turația reală (scară log.)',0,100,1,Math.round(Math.log10(st.tn)/Math.log10(6000)*100),()=>st.tn+' rot/min')+ui.ctl('Impulsuri pe tură (PPR)',ui.seg('tppr',[[16,'16'],[100,'100'],[1024,'1024']],st.tppr))+ui.ctl('Frecvența ceasului',ui.seg('fclk',[[1e5,'100 kHz'],[1e6,'1 MHz'],[1e7,'10 MHz']],st.fclk))+ui.ctl('Exemple',`<div class="btns"><button type="button" class="btn sm" data-a="t5">5 rpm</button><button type="button" class="btn sm" data-a="t300">300 rpm</button><button type="button" class="btn sm" data-a="t3000">3000 rpm</button></div>`)}
+      if(L>=4&&L<=7){
+        h+=ui.ctl('Mișcare manuală',`<div class="btns grid2"><button type="button" class="btn" data-a="m1">− pas</button><button type="button" class="btn" data-a="p1">+ pas</button><button type="button" class="btn" data-a="mr">⟲ o tură</button><button type="button" class="btn" data-a="pr">⟳ o tură</button></div>`);
+        h+=ui.ctl('Rotire continuă',`<button type="button" class="btn big ${st.play?'on':''}" data-a="play">${st.play?'⏸ Oprește rotirea':'⏵ Pornește rotirea'}</button><div style="margin-top:8px">${ui.seg('sdir',[['cw','Sens orar (CW)'],['ccw','Antiorar (CCW)']],st.sdir)}</div>`);
+        h+=sld('speed','Viteză',1,8,1,st.speed,FMT.speed);
+        h+=ui.ctl('Mod de numărare (HSC)',ui.seg('mode',[['x1','x1'],['x2','x2'],['x4','x4']],st.mode));
+        h+=ui.ctl('Contor',`<div class="btns">${L===6?`<button type="button" class="btn pri" data-a="home">${st.homing?'Caut Z…':'Homing la Z'}</button><button type="button" class="btn" data-a="index">Mergi la index</button>`:''}<button type="button" class="btn" data-a="reset">↺ Resetează</button></div>`);
+        const msg=[ 'Rotește encoderul și urmărește discul, canalele și contorul.','Compară ordinea fronturilor A și B: cel care crește primul indică sensul.',st.homed?'Referința a fost găsită: contorul pornește acum de la zero, în dreptul indexului.':st.homing?'PLC-ul caută indexul Z…':'Apasă „Homing la Z” ca să stabilești referința.',`Modul ${st.mode}: ${cpr()} numărări pe tură.`][L-4];
+        h+=`<div class="ctl">${ui.note(msg,st.homed&&L===6?'ok':'')}</div>`;
+      }
+      if(L===8){h+=sld('fin','Frecvența impulsurilor',1,300,1,st.fin,FMT.fin)+ui.ctl('Ciclul programului',ui.seg('scan',[[2,'2 ms'],[5,'5 ms'],[10,'10 ms'],[20,'20 ms']],st.scan))+ui.ctl('Filtrul intrării',ui.seg('filt',[[0.2,'0,2 ms'],[3.2,'3,2 ms'],[6.4,'6,4 ms']],st.filt))+ui.ctl('Exemplu de calcul',ui.note('Encoder 1024 PPR la 1500 rot/min → f = 1024 · 1500 / 60 = <b>25 600 Hz</b>. Imposibil de numărat din program; necesită HSC.',''))}
+      if(L===9){h+=ui.ctl('Transportor',`<button type="button" class="btn big ${st.run?'on':''}" data-a="run">${st.run?'⏸ Oprește transportorul':'⏵ Pornește transportorul'}</button>`)+sld('vmin','Viteza materialului',5,60,5,st.vmin,FMT.vmin)+sld('target','Lungimea de tăiere',100,1000,50,st.target,FMT.target)+ui.ctl('Diametrul roții',ui.seg('dmm',[[50,'Ø50'],[100,'Ø100'],[200,'Ø200']],st.dmm))+ui.ctl('Encoder (PPR)',ui.seg('lppr',[[100,'100'],[500,'500'],[1000,'1000']],st.lppr))+ui.ctl('Decodare',ui.seg('lmode',[['x1','x1'],['x4','x4']],st.lmode))+ui.ctl('Verificare comandă cuțit',ui.seg('lscan',[[1,'1 ms (HSC)'],[10,'10 ms'],[20,'20 ms']],st.lscan))}
+      if(L===10){h+=ui.ctl('Codificarea pistelor',ui.seg('code',[['bin','Binar'],['gray','Gray']],st.code))+ui.ctl('Rotire',`<button type="button" class="btn big ${st.sweep?'on':''}" data-a="sweep">${st.sweep?'⏸ Oprește baleierea':'⏵ Baleiere lentă'}</button><div class="btns grid2" style="margin-top:8px"><button type="button" class="btn" data-a="abm">− 1°</button><button type="button" class="btn" data-a="abp">+ 1°</button></div>`)+sld('mis','Nealinierea capetelor de citire',0,4,0.5,st.mis,FMT.mis)+ui.ctl('Jurnal',`<button type="button" class="btn" data-a="gclr">Șterge citirile false</button>`)}
+      $('ctl').innerHTML=h;
+    }
+    function act(a){
+      const A={
+        loadstep:()=>st.load=clamp(st.load+40,0,100),loadoff:()=>st.load=0,
+        w1:()=>{st.teeth=12;st.wn=600},w2:()=>{st.teeth=30;st.wn=1200},w3:()=>{st.teeth=60;st.wn=3000},
+        meas:()=>measureM(),auto:()=>st.auto=!st.auto,
+        t5:()=>st.tn=5,t300:()=>st.tn=300,t3000:()=>st.tn=3000,
+        p1:()=>step(1),m1:()=>step(-1),pr:()=>step(1,PPR*4),mr:()=>step(-1,PPR*4),play:()=>st.play=!st.play,reset:()=>{st.play=false;encReset()},
+        index:()=>{let n=0;do{step(1);n++}while(!sig(st.idx).Z&&n<PPR*4)},home:()=>{st.homing=true;st.homed=false;st.sdir='cw';st.play=true},
+        run:()=>st.run=!st.run,sweep:()=>st.sweep=!st.sweep,abp:()=>st.theta=(st.theta+1)%360,abm:()=>st.theta=(st.theta+359)%360,gclr:()=>st.glitch=[]
+      };
+      if(A[a])A[a]();
+    }
+    ctx.lab.addEventListener('click',e=>{
+      const b=e.target.closest('[data-a],[data-set]');if(!b)return;
+      if(b.dataset.set){const k=b.dataset.set,v=b.dataset.v;
+        if(k==='closed'){st.closed=v==='1';st.I=0}
+        else if(['mppr','tw','tppr','fclk','scan','filt','dmm','lppr','lscan'].includes(k))st[k]=+v;
+        else st[k]=v;
+        if(k==='mode')st.count=0;
+        if(k==='mppr'||k==='tw'){st.meas=[];measureM()}
+        if(k==='code')st.glitch=[];
+        if(['dmm','lppr','lmode','lscan'].includes(k)){st.pos=0;st.cuts=[]}
+      }else act(b.dataset.a);
+      renderCtl();paint();
+    });
+    ctx.lab.addEventListener('input',e=>{
+      const r=e.target.closest('[data-sl]');if(!r)return;const k=r.dataset.sl,v=+r.value;
+      if(k==='tnl')st.tn=Math.max(1,Math.round(Math.pow(10,v/100*Math.log10(6000))));else st[k]=v;
+      if(k==='mn'){st.meas=[];measureM()}
+      if(k==='target'){st.cuts=[]}
+      const lb=ctx.lab.querySelector(`[data-lb="${k}"]`);if(lb)lb.textContent=k==='tnl'?st.tn+' rot/min':FMT[k](v);
+      paint();
+    });
+    // bucla de animație
+    let last=performance.now(),acc=0;
+    setInterval(()=>{
+      const now=performance.now(),dt=Math.min(0.2,(now-last)/1000);last=now;let dirty=false;
+      if(L===0){tickMotor(dt);dirty=true}
+      if(L===1&&st.wn>0){st.wang=(st.wang+st.wn/60*360*dt/40)%360;dirty=true}
+      if(L===2&&st.auto){acc+=dt;if(acc>=Math.max(0.6,st.tw/1000)){acc=0;measureM();dirty=true}}
+      if(L>=4&&L<=7&&st.play){const wasHoming=st.homing;step(st.sdir==='cw'?1:-1,st.speed);dirty=true;if(!st.play||wasHoming!==st.homing)renderCtl()}
+      if(L===9&&st.run){tickConv(dt);dirty=true}
+      if(L===10&&st.sweep){tickAbs(dt);dirty=true}
+      if(dirty)paint();
+    },50);
+    return {show(i){
+      L=i;st.play=false;st.run=false;st.sweep=false;
+      $('vt').textContent=titles[i][0];$('vs').textContent=titles[i][1];
+      if(i===0){st.n=0;st.hist=[];st.I=0;st.closed=false;st.load=20;st.sp=1200}
+      if(i===2){st.meas=[];measureM()}
+      if(i>=4&&i<=7){encReset();st.mode=i===5||i===6?'x4':'x1';st.speed=2;st.sdir='cw';if(i===5)st.play=true}
+      if(i===9){st.pos=0;st.cuts=[];st.stripX=0;st.run=true}
+      if(i===10){st.theta=97;st.glitch=[];st.code='bin'}
+      renderCtl();paint();
+    }};
+  }
+});
+})();
+</script>
+</body>
+</html>

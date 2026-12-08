@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PLC LAB — Modul 06 · Programare Ladder</title>
+<script>try{var t=JSON.parse(localStorage.getItem('plclab_theme'));if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="stylesheet" href="assets/katex/katex.min.css">
+<link rel="stylesheet" href="assets/plclab.css">
+<link rel="stylesheet" href="assets/plcsim.css">
+</head>
+<body>
+<noscript>Acest curs interactiv are nevoie de JavaScript.</noscript>
+<script src="assets/katex/katex.min.js"></script>
+<script src="assets/plclab.js"></script>
+<script src="assets/plcsim.js"></script>
+<script>
+(function(){
+'use strict';
+const {S,P,NO,NC,TON,CTU,COIL}=PLCSim.L;
+
+/* Programele fiecărei lecții */
+const programs=[
+  {tags:[
+    {name:'Comutator_1',addr:'%I0.0',io:'switch',comment:'comutator cu reținere'},
+    {name:'Comutator_2',addr:'%I0.1',io:'switch',comment:'comutator cu reținere'},
+    {name:'Lampa_1',addr:'%Q0.0',comment:'lampă verde'},
+    {name:'Lampa_2',addr:'%Q0.1',comment:'lampă galbenă'}],
+   networks:[
+    {title:'Contact normal deschis',comment:'Lampa_1 copiază starea lui Comutator_1.',logic:NO('Comutator_1'),out:[COIL('Lampa_1')]},
+    {title:'Contact normal închis',comment:'Lampa_2 este aprinsă cât timp Comutator_2 = 0.',logic:NC('Comutator_2'),out:[COIL('Lampa_2')]}],
+   trace:['Comutator_1','Lampa_1','Comutator_2','Lampa_2']},
+  {tags:[
+    {name:'A',addr:'%I0.0',io:'switch'},{name:'B',addr:'%I0.1',io:'switch'},
+    {name:'C',addr:'%I0.2',io:'switch'},{name:'D',addr:'%I0.3',io:'switch'},
+    {name:'Iesire_SI',addr:'%Q0.0',comment:'A AND B'},{name:'Iesire_SAU',addr:'%Q0.1',comment:'C OR D'}],
+   networks:[
+    {title:'Contacte în serie = ȘI (AND)',logic:S(NO('A'),NO('B')),out:[COIL('Iesire_SI')]},
+    {title:'Contacte în paralel = SAU (OR)',logic:P(NO('C'),NO('D')),out:[COIL('Iesire_SAU')]}],
+   trace:['A','B','Iesire_SI','C','D','Iesire_SAU']},
+  {tags:[
+    {name:'Start',addr:'%I0.0',io:'push',color:'gn',key:'I',label:'START',comment:'buton NO'},
+    {name:'Stop',addr:'%I0.1',io:'stop',key:'0',label:'STOP',comment:'buton NC cablat: 1 în repaus'},
+    {name:'Motor',addr:'%Q0.0',comment:'contactor K1'}],
+   networks:[
+    {title:'Pornire / oprire cu automenținere',comment:'Stop este cablat NC, deci în program se folosește un contact NO: când firul se rupe, motorul se oprește.',logic:S(NO('Stop'),P(NO('Start'),NO('Motor'))),out:[COIL('Motor')]}],
+   trace:['Start','Stop','Motor']},
+  {tags:[
+    {name:'Cmd_Inainte',addr:'%I0.0',io:'switch',label:'Înainte'},
+    {name:'Cmd_Inapoi',addr:'%I0.1',io:'switch',label:'Înapoi'},
+    {name:'K1_Inainte',addr:'%Q0.0',comment:'contactor sens 1'},
+    {name:'K2_Inapoi',addr:'%Q0.1',comment:'contactor sens 2'}],
+   networks:[
+    {title:'K1 permis numai dacă K2 este oprit',logic:S(NO('Cmd_Inainte'),NC('K2_Inapoi')),out:[COIL('K1_Inainte')]},
+    {title:'K2 permis numai dacă K1 este oprit',logic:S(NO('Cmd_Inapoi'),NC('K1_Inainte')),out:[COIL('K2_Inapoi')]}],
+   trace:['Cmd_Inainte','K1_Inainte','Cmd_Inapoi','K2_Inapoi']},
+  {tags:[
+    {name:'Pornire',addr:'%I0.0',io:'switch',comment:'intrarea temporizatorului'},
+    {name:'Lampa',addr:'%Q0.0',comment:'se aprinde după PT'}],
+   networks:[
+    {title:'Temporizator cu întârziere la anclanșare (TON)',comment:'PT = 2 s. Dacă Pornire cade înainte de 2 s, ET revine la zero.',logic:S(NO('Pornire'),TON('T1',2000)),out:[COIL('Lampa')]}],
+   trace:['Pornire','T1.Q','Lampa']},
+  {tags:[
+    {name:'Senzor_piesa',addr:'%I0.0',io:'push',color:'gy',key:'◉',label:'Piesă trece',comment:'impuls la fiecare piesă'},
+    {name:'Reset_contor',addr:'%I0.1',io:'push',color:'ye',key:'R',label:'Reset',comment:'readuce CV la 0'},
+    {name:'Lot_complet',addr:'%Q0.0',comment:'CV ≥ 5'}],
+   networks:[
+    {title:'Numărător crescător (CTU), PV = 5',comment:'CV crește numai pe frontul 0 → 1 al intrării CU.',logic:S(NO('Senzor_piesa'),CTU('C1',5,'Reset_contor')),out:[COIL('Lot_complet')]}],
+   trace:['Senzor_piesa','Reset_contor','Lot_complet']},
+  null
+];
+function workshop(){
+  return {tags:[
+    {name:'I0',addr:'%I0.0',io:'switch',label:'I0.0'},{name:'I1',addr:'%I0.1',io:'switch',label:'I0.1'},
+    {name:'I2',addr:'%I0.2',io:'switch',label:'I0.2'},{name:'I3',addr:'%I0.3',io:'switch',label:'I0.3'},
+    {name:'Iesire',addr:'%Q0.0',comment:'ieșirea programului tău'},{name:'Memorie',addr:'%M0.0',comment:'bit intern'}],
+   networks:[{title:'Construiește condiția pentru Iesire',comment:'Dă clic pe un loc liber (+) ca să adaugi un contact, sau pe un element ca să-l schimbi.',
+     grid:{cols:4,rows:[[NO('I0'),NC('I1'),null,null],[NO('I2'),null,null,null],[null,null,null,null]],out:COIL('Iesire')}}],
+   trace:['I0','I1','I2','I3','Iesire']};
+}
+
+const challenges=[
+  {name:'(I0.0 ȘI NU I0.1) SAU I0.2',f:(a,b,c,d)=>(a&&!b)||c},
+  {name:'SAU-exclusiv: I0.0 XOR I0.1',f:(a,b)=>a!==b},
+  {name:'Majoritate: cel puțin 2 din I0.0, I0.1, I0.2',f:(a,b,c)=>(a&&b)||(a&&c)||(b&&c)},
+  {name:'Toate patru intrările active',f:(a,b,c,d)=>a&&b&&c&&d}
+];
+
+PLCLab.module({
+  num:6,title:'Programare Ladder',
+  railNote:'Simulator PLC: editor LAD/FBD, ciclu de scan, monitorizare online, tabel de urmărire și diagramă de timp.',
+  disclaimer:'Simulare educațională. Oprirea de urgență, protecția persoanelor și interblocările de siguranță reale necesită circuite și echipamente dedicate, proiectate și validate separat.',
+  lessons:[
+    {nav:'Contacte NO / NC',sub:'—| |—  —|/|—  —( )—',kicker:'Elemente de bază',title:'Contacte NO și NC',lead:'Un contact citește un bit; o bobină scrie un bit. Comută intrările și urmărește fluxul de putere.',tag:'IEC 61131-3 · LAD',
+     theory:['Un contact normal deschis —| |— lasă să treacă „puterea” când bitul asociat este 1. Un contact normal închis —|/|— lasă să treacă puterea când bitul este 0. Bobina —( )— scrie în bitul ei rezultatul rețelei.','Monitorizarea online folosește aceleași culori ca mediile industriale: linie verde continuă pentru TRUE, linie albastră întreruptă pentru FALSE.'],
+     formula:'Lampa_1 = Comutator_1;   Lampa_2 = NOT Comutator_2',tex:[String.raw`\text{Lampa}_1 = \text{Comutator}_1`,String.raw`\text{Lampa}_2 = \overline{\text{Comutator}_2}`],
+     steps:['Comută Comutator_1 din panoul din dreapta și urmărește rețeaua 1.','Comută Comutator_2: contactul NC se deschide și Lampa_2 se stinge.','Apasă „LAD / FBD” ca să vezi aceeași logică desenată cu blocuri.'],
+     q:'Când lasă să treacă puterea contactul NC asociat cu Comutator_2?',a:['Când Comutator_2 = 0','Când Comutator_2 = 1','Numai când CPU este în STOP'],ok:0,why:'Contactul NC „conduce” când bitul este 0.'},
+    {nav:'ȘI / SAU în Ladder',sub:'Serie și paralel',kicker:'Logică combinațională',title:'Serie = ȘI, paralel = SAU',lead:'Contactele legate în serie formează funcția ȘI; ramurile paralele formează funcția SAU.',tag:'AND · OR',
+     theory:['Puterea trece printr-un șir de contacte în serie numai dacă toate sunt închise. Două ramuri paralele duc puterea mai departe dacă cel puțin una este închisă.','În FBD, aceleași rețele apar ca blocuri „&” (ȘI) și „>=1” (SAU).'],
+     formula:'Iesire_SI = A AND B;   Iesire_SAU = C OR D',tex:[String.raw`\text{Ieșire}_{SI} = A \land B`,String.raw`\text{Ieșire}_{SAU} = C \lor D`],
+     steps:['Activează doar A, apoi doar B: Iesire_SI rămâne 0.','Activează A și B împreună.','Încearcă C sau D separat pentru funcția SAU, apoi deschide vederea FBD.'],
+     q:'Când este activă bobina comandată de două contacte NO în serie?',a:['La activarea oricăruia','Numai când ambele sunt active','Niciodată'],ok:1,why:'Seria implementează ȘI: ambele condiții trebuie îndeplinite.'},
+    {nav:'START / STOP',sub:'Automenținere',kicker:'Circuit clasic',title:'START / STOP cu automenținere',lead:'Un impuls pe START pornește motorul; contactul Motor din ramura paralelă îl ține pornit până apare STOP.',tag:'Self-holding',
+     theory:['START este un buton normal deschis. STOP este cablat normal închis: în repaus intrarea este 1, iar apăsarea sau ruperea firului o aduc la 0. De aceea, în program, STOP apare ca un contact NO.','Contactul Motor, pus în paralel cu START, este automenținerea: după ce START este eliberat, puterea trece prin el.'],
+     formula:'Motor = Stop AND (Start OR Motor)',tex:[String.raw`\text{Motor} = \text{Stop} \land (\text{Start} \lor \text{Motor})`],
+     steps:['Ține apăsat START (în panou) și eliberează-l: Motor rămâne 1.','Apasă STOP: lanțul se întrerupe și Motor cade.','Pornește „Ciclu lent” și observă în ce fază se aprinde LED-ul ieșirii.'],
+     q:'Ce contact realizează automenținerea?',a:['Contactul Motor, în paralel cu START','Contactul Stop','Un senzor analogic'],ok:0,why:'Contactul propriei ieșiri, în paralel cu START, ține rețeaua alimentată.'},
+    {nav:'Interblocare',sub:'K1 / K2',kicker:'Comenzi incompatibile',title:'Interblocare între K1 și K2',lead:'Două sensuri de rotație nu au voie să fie comandate simultan.',tag:'Interlock',
+     theory:['Fiecare contactor primește în rețeaua lui un contact NC al celuilalt: K1 poate porni numai dacă K2 este oprit, și invers.','Interblocarea software nu este suficientă pentru contactoare reale: se adaugă interblocare electrică (contacte auxiliare NC) și, unde există, mecanică.'],
+     formula:'K1 = Cmd_Inainte AND NOT K2;   K2 = Cmd_Inapoi AND NOT K1',tex:[String.raw`K_1 = \text{Cmd\_Inainte} \land \overline{K_2}`,String.raw`K_2 = \text{Cmd\_Inapoi} \land \overline{K_1}`],
+     steps:['Activează Înainte: K1 pornește.','Cu K1 activ, activează și Înapoi: K2 rămâne blocat.','Dezactivează Înainte și observă că abia acum K2 poate porni.'],
+     q:'De ce nu este suficientă interblocarea software în aplicațiile reale?',a:['Pentru că PLC-ul nu folosește biți','Pot exista defecte hardware, software sau de ieșire','Pentru că nu funcționează cu contacte NC'],ok:1,why:'Un contact sudat sau o ieșire defectă nu sunt văzute de program; protecția trebuie dublată electric.'},
+    {nav:'Temporizator TON',sub:'Întârziere la anclanșare',kicker:'Temporizatoare',title:'Temporizatorul TON',lead:'Ieșirea Q devine 1 numai după ce intrarea IN a stat la 1 cel puțin timpul PT.',tag:'TON · PT = 2 s',
+     theory:['TON (on-delay) numără timpul scurs ET cât timp IN = 1. Când ET ajunge la PT, Q devine 1. Dacă IN cade la 0 înainte, ET revine la zero și Q rămâne 0.','În monitorizare vezi ET actualizat la fiecare ciclu, iar în diagrama de timp vezi întârzierea dintre Pornire și Lampa.'],
+     formula:'TON(IN := Pornire, PT := T#2S);   Lampa := T1.Q',
+     steps:['Activează Pornire și urmărește ET până la 2 s.','Dezactivează Pornire înainte de 2 s: ET se resetează.','Deschide „Diagramă de timp” și compară fronturile.'],
+     q:'Când devine TRUE ieșirea Q a unui TON?',a:['Imediat ce IN = 1','Când IN a rămas TRUE cel puțin PT','La fiecare ciclu al PLC-ului'],ok:1,why:'TON întârzie frontul crescător cu PT și se resetează când IN cade.'},
+    {nav:'Numărător CTU',sub:'Front crescător',kicker:'Numărătoare',title:'Numărătorul CTU',lead:'CV crește cu 1 la fiecare front 0 → 1 al intrării CU. Când CV ≥ PV, Q devine 1.',tag:'CTU · PV = 5',
+     theory:['Numărătorul nu crește cât timp intrarea stă la 1, ci doar la trecerea 0 → 1. De aceea poți ține apăsat butonul oricât: se numără o singură piesă.','Intrarea R (reset) readuce CV la 0 și are prioritate față de numărare.'],
+     formula:'CTU(CU := Senzor_piesa, R := Reset_contor, PV := 5);   Lot_complet := C1.Q',
+     steps:['Apasă de cinci ori „Piesă trece” și urmărește CV.','Ține butonul apăsat câteva secunde: CV crește o singură dată.','Apasă „Reset” și reia numărarea.'],
+     q:'Ce se întâmplă dacă intrarea CU rămâne TRUE timp de 10 cicluri?',a:['CV crește cu 10','CV crește o singură dată, la frontul 0 → 1','CV este resetat'],ok:1,why:'CTU reacționează doar la frontul crescător.'},
+    {nav:'Atelier: editor Ladder',sub:'Construiește programul',kicker:'Exercițiu practic',title:'Atelier: construiește propriul program',lead:'Adaugă contacte NO, NC sau de front pe până la trei ramuri paralele și verifică automat dacă programul îndeplinește cerința.',tag:'Editor LAD',
+     theory:['Fiecare ramură este un șir de contacte în serie (ȘI); ramurile se unesc în paralel (SAU) înainte de bobină. Cu aceste două reguli se poate scrie orice funcție logică.','Butonul „Verifică” încearcă toate cele 16 combinații ale intrărilor și compară ieșirea programului tău cu cerința aleasă.'],
+     formula:'Iesire = OR( AND(contactele ramurii 1), AND(ramura 2), AND(ramura 3) )',tex:[String.raw`\text{Ieșire} = \bigvee_{k} \Big( \bigwedge \text{contactele ramurii } k \Big)`],
+     steps:['Alege o cerință din lista de sub editor.','Dă clic pe „+” ca să adaugi contacte sau pe un contact ca să-l schimbi.','Apasă „Verifică programul” și corectează rândurile marcate cu roșu.'],
+     q:'Cum implementezi (I0.0 ȘI NU I0.1) SAU I0.2?',a:['Ramura 1: I0.0 NO + I0.1 NC; ramura 2: I0.2 NO','Trei contacte NO în serie','O bobină fără contacte'],ok:0,why:'Fiecare termen al lui SAU devine o ramură; NU devine contact NC.'}
+  ],
+  build(ctx){
+    ctx.lab.innerHTML=`<div id="sim"></div><div id="extra"></div>`;
+    const sim=PLCSim.create(ctx.lab.querySelector('#sim'),{device:'PLC_1 [CPU DC/DC/DC]',block:'Main [OB1]',cpuName:'CPU · DC/DC/DC',onEdit:()=>check(false)});
+    const extra=ctx.lab.querySelector('#extra');
+    let ch=0,result=null;
+    function gridLogic(){
+      const g=sim.sim.nets[0].grid;
+      return (vals)=>g.rows.some(r=>{const els=r.filter(Boolean);return els.length&&els.every(e=>{const v=!!vals[e.tag];return e.t==='NC'?!v:v})});
+    }
+    function check(show){
+      if(!sim.sim.nets[0]||!sim.sim.nets[0].grid){return}
+      if(!show&&result===null)return;
+      const f=gridLogic(),c=challenges[ch];let bad=[];
+      const usesEdge=sim.sim.nets[0].grid.rows.some(r=>r.some(e=>e&&e.t==='PE'));
+      for(let m=0;m<16;m++){const a=!!(m&1),b=!!(m&2),cc=!!(m&4),d=!!(m&8);const got=f({I0:a,I1:b,I2:cc,I3:d});const want=!!c.f(a,b,cc,d);if(got!==want)bad.push([a,b,cc,d,want,got])}
+      result={ok:!bad.length&&!usesEdge,bad,usesEdge};renderExtra();
+    }
+    function renderExtra(){
+      const r=result;
+      let body='';
+      if(r){
+        if(r.usesEdge)body=ctx.ui.note('Contactele de front (P) reacționează la schimbări, nu la stări. Pentru o funcție logică folosește doar NO și NC.','warn');
+        else if(r.ok)body=ctx.ui.note('<b>Corect.</b> Programul tău dă rezultatul cerut pentru toate cele 16 combinații ale intrărilor.','ok');
+        else body=ctx.ui.note(`<b>${r.bad.length} din 16 combinații</b> dau alt rezultat decât cerința. Primele diferențe:`,'bad')+
+          `<table class="tbl" style="margin-top:8px"><thead><tr><th>I0.0</th><th>I0.1</th><th>I0.2</th><th>I0.3</th><th>Cerut</th><th>Programul tău</th></tr></thead><tbody>${r.bad.slice(0,5).map(x=>`<tr>${x.slice(0,4).map(v=>`<td class="mono">${+v}</td>`).join('')}<td class="mono"><b>${+x[4]}</b></td><td class="mono" style="color:var(--bad)"><b>${+x[5]}</b></td></tr>`).join('')}</tbody></table>`;
+      }
+      extra.innerHTML=`<section class="card" style="margin-top:16px"><div class="card-h"><div><h2>Cerința exercițiului</h2><small>Alege o funcție, construiește-o în editor, apoi verifică</small></div><button type="button" class="btn pri" id="chk">Verifică programul</button></div><div class="card-b"><div class="seg wrap" role="group" aria-label="Cerință">${challenges.map((c,i)=>`<button type="button" class="${i===ch?'sel':''}" data-ch="${i}">${ctx.esc(c.name)}</button>`).join('')}</div><div style="margin-top:12px">${body}</div></div></section>`;
+    }
+    extra.addEventListener('click',e=>{
+      const b=e.target.closest('[data-ch]');if(b){ch=+b.dataset.ch;result=null;renderExtra();return}
+      if(e.target.closest('#chk'))check(true);
+    });
+    return {show(i){
+      result=null;
+      if(i===6){sim.load(workshop());renderExtra()}
+      else{sim.load(programs[i]);extra.innerHTML=''}
+    }};
+  }
+});
+})();
+</script>
+</body>
+</html>

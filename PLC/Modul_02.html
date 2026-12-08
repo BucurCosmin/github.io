@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PLC LAB — Modul 02 · Ieșiri și relee</title>
+<script>try{var t=JSON.parse(localStorage.getItem('plclab_theme'));if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="stylesheet" href="assets/plclab.css">
+<link rel="stylesheet" href="assets/plcsim.css">
+</head>
+<body>
+<noscript>Acest curs interactiv are nevoie de JavaScript.</noscript>
+<script src="assets/plclab.js"></script>
+<script src="assets/schema.js"></script>
+<script src="assets/plcsim.js"></script>
+<script>
+(function(){
+'use strict';
+const K=SCH;
+const {S,P,NO,NC,COIL}=PLCSim.L;
+const st={lesson:0,power:true,field:true,q:[false,false,false],type:'relay',feed:true,diode:true,transient:false,fault:'none',probe:'lamp'};
+
+function compute(){
+  const cmd=st.power&&st.q[0],F=st.field,L=st.lesson;
+  if(L<=1){
+    const type=L===0?'relay':st.type,cond=cmd&&(type==='pnp'||st.feed);
+    const lamp=F&&cond;
+    return{q:cmd,type,contact:cmd,lamp,v:lamp?'24 V':'0 V',
+      msg:!st.power?['PLC fără alimentare: ieșirea nu mai este comandată.','warn']:!F?['L+ de câmp este oprit: contactul se poate închide, dar lampa nu primește energie.','warn']:cmd&&type==='relay'&&!st.feed?['COM nu este legat la +24 V: contactul este închis, dar H1 rămâne stinsă.','bad']:lamp?['Circuit complet: H1 primește 24 V și este aprinsă.','ok']:['Circuit deschis: lampa este stinsă.','']};
+  }
+  if(L===2){const coil=cmd&&F;return{q:cmd,coil,lamp:F&&coil,lamp2:F&&!coil,
+    msg:st.transient&&!st.diode?['Atenție: fără element de stingere, decuplarea bobinei de 24 V DC produce un vârf de tensiune care poate distruge ieșirea.','bad']:coil?['K1 anclanșat: 13–14 (NO) închis, 21–22 (NC) deschis.','ok']:['K1 în repaus: 13–14 (NO) deschis, 21–22 (NC) închis.','']}}
+  if(L===3){const q=st.q.map(v=>st.power&&v),lamps=q.map(v=>v&&F);return{qs:q,lamps,msg:[`Q0.0 = ${+q[0]} · Q0.1 = ${+q[1]} · Q0.2 = ${+q[2]} → ${lamps.filter(Boolean).length} lămpi aprinse.`,lamps.some(Boolean)?'ok':'']}}
+  // L===6 diagnostic
+  const coil=!!(cmd&&F&&st.fault!=='coilOpen');
+  const contact=st.fault==='welded'?true:st.fault==='stuckOpen'?false:coil;
+  const hv=F&&contact,lamp=hv&&st.fault!=='lampOpen';
+  return{q:cmd,coil,contact,lamp,hv,
+    msg:[{none:'Fără defect: comanda, bobina, contactul și lampa răspund normal.',coilOpen:'Bobină întreruptă: Q0.0 = 1, dar K1 nu poate anclanșa.',stuckOpen:'Contact NO blocat deschis: K1 este anclanșat, dar lampa nu primește tensiune.',lampOpen:'Lampă arsă: pe borna lămpii există 24 V, dar lampa nu luminează.',welded:'PERICOL: contact sudat. H1 rămâne alimentată chiar cu Q0.0 = 0.'}[st.fault],st.fault==='none'?(lamp?'ok':''):'bad']};
+}
+function probeV(c){
+  if(!st.field)return '0 V';
+  if(st.probe==='plus')return '24 V';
+  if(st.probe==='a1')return c.q&&st.field?'24 V':'0 V';
+  if(st.probe==='contact')return c.contact?'24 V':'0 V';
+  return c.hv?'24 V':'0 V';
+}
+
+/* ---------- Scheme ---------- */
+function plcBit(x,y,on,key,label){
+  return K.hit(key||'q0',`Comută ${label||'Q0.0'}`,`<rect x="${x}" y="${y}" width="150" height="40" rx="8" fill="${on?'var(--on-soft)':'var(--sunken)'}" stroke="${on?'var(--on)':'var(--line2)'}"/><text class="t-s" x="${x+12}" y="${y+16}">bit program · clic</text><text class="t-mono ${on?'t-on':''}" x="${x+12}" y="${y+33}">%${label||'Q0.0'} = ${on?1:0}</text>`);
+}
+function schemaLamp(c){
+  const relay=c.type==='relay',F=st.field,feed=!relay||st.feed;
+  const sup=F?'sup':'',src=F&&feed?'sup':'',lit=c.lamp,on=lit?'on':'',ret=lit?'ret':'';
+  const LR=70,MR=340,Y=186,MX=250,MW=290;
+  let s=K.t(24,LR-12,F?'L+ câmp · +24 V':'L+ câmp · OPRIT','t-sup')+K.t(24,MR+24,'M · 0 V','t-ret');
+  s+=K.w([[24,LR],[200,LR]],sup);
+  s+=K.box(MX,110,MW,190,'mod',12)+K.t(MX+16,134,relay?'MODUL DQ · RELEU':'MODUL DQ · TRANZISTOR PNP','t-s')+K.t(MX+16,154,'Ieșirea %Q0.0','t-b');
+  // punte COM
+  if(relay&&!st.feed){s+=K.w([[200,LR],[200,LR+40]],sup)+K.w([[200,LR+66],[200,Y],[MX,Y]],'')+K.xmark(200,LR+53)+K.pill(110,LR+90,'PUNTE COM LIPSĂ','bad')}
+  else s+=K.w([[200,LR],[200,Y],[MX,Y]],src);
+  s+=K.term(MX,Y,src)+K.t(MX+10,Y-12,relay?'1L (COM)':'L+ modul','t-s');
+  const cx=MX+50,cw=150;
+  if(relay){
+    s+=K.hit('q0','Comută ieșirea Q0.0',`<rect x="${cx-8}" y="${Y-30}" width="${cw+16}" height="54" rx="8" fill="transparent"/>`+K.contact(cx,Y,cw,c.contact,{on:c.contact&&src,lcls:src,rcls:c.contact&&F&&feed?(lit?'on':'sup'):''}));
+    s+=K.w([[MX,Y],[cx,Y]],src);
+    s+=`<rect class="box ${c.q?'on':''}" x="${cx+cw/2-22}" y="${Y+30}" width="44" height="24" rx="3"/><path d="M${cx+cw/2} ${Y+30}V${Y-6}" stroke="var(--dev-line)" stroke-dasharray="3 3" stroke-width="1.5"/>`+K.t(cx+cw/2+30,Y+47,'bobina releului','t-s');
+  }else{
+    s+=K.w([[MX,Y],[cx+30,Y]],src)+K.hit('q0','Comută ieșirea Q0.0',`<rect class="box ${c.q?'on':''}" x="${cx+30}" y="${Y-20}" width="90" height="40" rx="6"/><text class="t-b" x="${cx+75}" y="${Y+5}" text-anchor="middle">${c.q?'conduce':'blocat'}</text>`)+K.w([[cx+120,Y],[cx+cw,Y]],lit?'on':'');
+    s+=K.t(cx+75,Y+38,'comutator electronic','t-s','middle');
+  }
+  s+=plcBit(MX+16,248,c.q,'q0');
+  s+=K.w([[cx+cw,Y],[MX+MW,Y]],on)+K.term(MX+MW,Y,on)+K.t(MX+MW-10,Y-12,'Q0.0','t-mono','end');
+  const lx=690;
+  s+=K.w([[MX+MW,Y],[lx,Y],[lx,Y+34]],on)+K.lamp(lx,Y+62,26,lit,'g')+K.t(lx+38,Y+56,'H1','t-b')+K.t(lx+38,Y+74,lit?'aprinsă':'stinsă','t-s');
+  s+=K.w([[lx,Y+88],[lx,MR],[24,MR]],ret);
+  s+=K.t(MX+MW/2,MR-14,relay?'Releul nu produce energie: L+ se aduce la COM.':'Q furnizează L+ în limita curentului admis.','t-s','middle');
+  return K.svg(820,370,s,`Ieșire ${relay?'releu':'PNP'}: Q0.0 = ${+c.q}, H1 ${lit?'aprinsă':'stinsă'}`);
+}
+function schemaRelay(c,diag){
+  const F=st.field,sup=F?'sup':'',coil=c.coil;
+  let s=K.frame(14,18,380,330,'CIRCUIT DE COMANDĂ · 24 V DC')+K.frame(410,18,396,330,diag?'CIRCUIT DE SARCINĂ':'CONTACTELE LUI K1');
+  const LR=70,MR=310;
+  s+=K.t(30,LR-8,'L+','t-sup')+K.t(30,MR+22,'M','t-ret');
+  s+=K.w([[30,LR+6],[70,LR+6]],sup)+K.hit('q0','Comută ieșirea Q0.0',`<rect class="box ${c.q?'on':''}" x="70" y="${LR-16}" width="96" height="44" rx="7"/><text class="t-s" x="118" y="${LR+2}" text-anchor="middle">PLC · PNP</text><text class="t-mono ${c.q?'t-on':''}" x="118" y="${LR+20}" text-anchor="middle">Q0.0=${+c.q}</text>`);
+  const kx=250;
+  const a1=c.q&&F;
+  s+=K.w([[166,LR+6],[kx,LR+6],[kx,140]],a1?'on':'');
+  if(diag&&st.fault==='coilOpen')s+=K.xmark(kx,170);
+  s+=`<rect class="box ${coil?'on':''}" x="${kx-36}" y="140" width="72" height="56" rx="4"/><text class="t-b" x="${kx}" y="174" text-anchor="middle">K1</text>`+K.t(kx+8,134,'A1','t-s')+K.t(kx+8,212,'A2','t-s');
+  s+=K.w([[kx,196],[kx,MR],[30,MR]],coil?'ret':'');
+  if(!diag){
+    const dx=kx-90;
+    s+=K.w([[kx,124],[dx,124],[dx,138]],st.diode?'thin':'thin brk')+K.diode(dx,138,196,st.diode?'thin':'thin brk')+K.w([[dx,196],[dx,224],[kx,224]],st.diode?'thin':'thin brk');
+    s+=K.hit('diode','Comută dioda de stingere',`<rect x="${dx-26}" y="236" width="52" height="24" rx="12" class="tag" style="${st.diode?'stroke:var(--on)':'stroke:var(--bad)'}"/><text class="t-s" x="${dx}" y="252" text-anchor="middle" style="font-weight:700;fill:${st.diode?'var(--on)':'var(--bad)'}">D1 ${st.diode?'ON':'OFF'}</text>`);
+    if(st.transient&&!st.diode)s+=K.pill(kx-70,270,'VÂRF DE TENSIUNE!','bad');
+  }else{
+    s+=K.probe(52,LR+6,'plus',st.probe==='plus','')+K.probe(kx,118,'a1',st.probe==='a1','');
+  }
+  s+=`<path d="M${kx+36} 168H404" stroke="var(--dev-line)" stroke-width="1.5" stroke-dasharray="5 5"/>`+K.t(kx+60,160,'legătură mecanică','t-s');
+  // sarcină
+  const ra=110,rb=250;
+  const noC=c.contact!==undefined?c.contact:coil,ncC=!coil;
+  const up=F&&noC,lo=F&&ncC;
+  s+=K.t(426,ra-26,'L+','t-sup')+K.w([[426,ra],[480,ra]],sup);
+  s+=K.hit('q0','Comută K1',K.contact(480,ra,120,noC,{on:up,lcls:sup,rcls:up?(c.lamp?'on':'sup'):''}))+K.t(540,ra+30,'K1 · 13–14 (NO)','t-s','middle');
+  if(diag&&st.fault==='welded')s+=K.pill(490,ra+56,'CONTACT SUDAT','bad');
+  if(diag&&st.fault==='stuckOpen')s+=K.pill(476,ra+56,'BLOCAT DESCHIS','bad');
+  s+=K.w([[600,ra],[700,ra]],up?(c.lamp?'on':'sup'):'')+K.lamp(728,ra,24,c.lamp,'g')+K.t(728,ra+42,'H1 verde','t-s','middle');
+  if(diag&&st.fault==='lampOpen')s+=K.xmark(728,ra,14);
+  s+=K.w([[752,ra],[786,ra],[786,diag?MR:rb+80]],c.lamp?'ret':'');
+  if(!diag){
+    s+=K.t(426,rb-26,'L+','t-sup')+K.w([[426,rb],[480,rb]],sup);
+    s+=K.hit('q0','Comută K1',K.contact(480,rb,120,ncC,{nc:true,on:lo,lcls:sup,rcls:lo?'on':''}))+K.t(540,rb+30,'K1 · 21–22 (NC)','t-s','middle');
+    s+=K.w([[600,rb],[700,rb]],lo?'on':'')+K.lamp(728,rb,24,c.lamp2,'y')+K.t(728,rb+42,'H2 galbenă','t-s','middle');
+    s+=K.w([[752,rb],[786,rb]],c.lamp2?'ret':'')+K.w([[786,rb+80],[426,rb+80]],(c.lamp||c.lamp2)?'ret':'')+K.t(430,rb+72,'M · 0 V','t-ret');
+  }else{
+    s+=K.w([[786,MR],[426,MR]],c.lamp?'ret':'')+K.t(430,MR-8,'M · 0 V','t-ret');
+    s+=K.probe(612,ra,'contact',st.probe==='contact','după contact')+K.probe(690,ra,'lamp',st.probe==='lamp','lampă');
+    s+=K.meter(470,200,220,probeV(c),'VOLTMETRU · față de M');
+  }
+  return K.svg(820,360,s,'Releu intermediar K1: bobină și contacte');
+}
+function schemaThree(c){
+  const F=st.field;let s=K.t(24,52,'L+ · +24 V','t-sup')+K.w([[24,60],[160,60],[160,90]],F?'sup':'');
+  s+=K.box(150,86,230,250,'mod',12)+K.t(166,110,'MODUL DQ · 3 ieșiri PNP','t-b');
+  const cols=['g','y','r'],nm=['VERDE','GALBEN','ROȘU'];
+  [0,1,2].forEach(i=>{
+    const y=150+i*66,q=c.qs[i],lit=c.lamps[i];
+    s+=K.hit('q'+i,`Comută Q0.${i}`,`<rect class="box ${q?'on':''}" x="178" y="${y-18}" width="120" height="36" rx="7"/><text class="t-mono ${q?'t-on':''}" x="238" y="${y+5}" text-anchor="middle">Q0.${i} = ${+q}</text>`);
+    s+=K.w([[298,y],[380,y]],lit?'on':'')+K.term(380,y,lit?'on':'');
+    s+=K.w([[380,y],[560,y]],lit?'on':'')+K.hit('q'+i,`Comută lampa H${i+1}`,K.lamp(590,y,24,lit,cols[i]))+K.t(500,y-8,`H${i+1} · ${nm[i]}`,'t-s','middle');
+    s+=K.w([[614,y],[700,y],[700,y+(2-i)*66+60]],lit?'ret':'');
+  });
+  s+=K.w([[700,392],[24,392]],c.lamps.some(Boolean)?'ret':'')+K.t(24,384,'M · 0 V comun','t-ret');
+  return K.svg(820,410,s,'Trei ieșiri independente și trei lămpi');
+}
+
+/* ---------- Programe pentru lecțiile 5 și 6 ---------- */
+const progLatch={tags:[
+  {name:'Start',addr:'%I0.0',io:'push',color:'gn',key:'I',label:'START',comment:'buton NO'},
+  {name:'Stop',addr:'%I0.1',io:'stop',key:'0',label:'STOP',comment:'buton NC, 1 în repaus'},
+  {name:'K1_Motor',addr:'%Q0.0',comment:'bobina contactorului K1'},
+  {name:'H_Run',addr:'%Q0.1',comment:'lampă „în funcțiune”'}],
+ networks:[
+  {title:'Comanda K1 cu automenținere',comment:'Motor = Stop AND (Start OR K1_Motor)',logic:S(NO('Stop'),P(NO('Start'),NO('K1_Motor'))),out:[COIL('K1_Motor')]},
+  {title:'Lampa de semnalizare urmează contactorul',logic:NO('K1_Motor'),out:[COIL('H_Run')]}],
+ trace:['Start','Stop','K1_Motor']};
+const progRev={tags:[
+  {name:'Inainte',addr:'%I0.0',io:'push',color:'gn',key:'▶',label:'ÎNAINTE',comment:'buton NO'},
+  {name:'Inapoi',addr:'%I0.1',io:'push',color:'gn',key:'◀',label:'ÎNAPOI',comment:'buton NO'},
+  {name:'Stop',addr:'%I0.2',io:'stop',key:'0',label:'STOP',comment:'buton NC, 1 în repaus'},
+  {name:'K1_Inainte',addr:'%Q0.0',comment:'contactor sens orar'},
+  {name:'K2_Inapoi',addr:'%Q0.1',comment:'contactor sens antiorar'}],
+ networks:[
+  {title:'K1 · pornire înainte, blocat de K2',logic:S(NO('Stop'),P(NO('Inainte'),NO('K1_Inainte')),NC('K2_Inapoi')),out:[COIL('K1_Inainte')]},
+  {title:'K2 · pornire înapoi, blocat de K1',logic:S(NO('Stop'),P(NO('Inapoi'),NO('K2_Inapoi')),NC('K1_Inainte')),out:[COIL('K2_Inapoi')]}],
+ trace:['Inainte','Inapoi','Stop','K1_Inainte','K2_Inapoi']};
+
+function fieldLatch(sim){
+  const k=!!sim.sim.tags.K1_Motor.field,run=!!sim.sim.tags.H_Run.field;
+  let s=K.t(10,22,'Q0.0 → K1','t-s')+`<rect class="box ${k?'on':''}" x="10" y="30" width="70" height="44" rx="4"/><text class="t-b" x="45" y="57" text-anchor="middle">K1</text>`;
+  s+=`<path d="M80 52H118" stroke="var(--dev-line)" stroke-dasharray="4 4" stroke-width="1.5"/>`;
+  s+=K.contact(118,52,90,k,{on:k,lcls:'sup',rcls:k?'on':''})+K.w([[208,52],[226,52],[226,80]],k?'on':'')+K.motor(226,112,30,k);
+  s+=K.t(10,170,'Q0.1 → H_Run','t-s')+K.lamp(40,200,18,run,'g')+K.t(68,205,run?'în funcțiune':'oprit','t-m');
+  return K.svg(280,230,s,'Contactorul K1 și motorul');
+}
+function fieldRev(sim){
+  const a=!!sim.sim.tags.K1_Inainte.field,b=!!sim.sim.tags.K2_Inapoi.field;
+  let s=`<rect class="box ${a?'on':''}" x="10" y="20" width="76" height="40" rx="4"/><text class="t-b" x="48" y="45" text-anchor="middle">K1 ▶</text><rect class="box ${b?'on':''}" x="10" y="74" width="76" height="40" rx="4"/><text class="t-b" x="48" y="99" text-anchor="middle">K2 ◀</text>`;
+  const on=a||b;
+  s+=`<circle cx="200" cy="68" r="44" class="box ${on?'on':''}"/><text class="t-h" x="200" y="74" text-anchor="middle">M</text>`;
+  if(on){const d=a?'M168 34A48 48 0 0 1 238 38':'M232 34A48 48 0 0 0 162 38';s+=`<path d="${d}" fill="none" stroke="var(--on)" stroke-width="3" marker-end="url(#arrowon)"/>`}
+  s+=K.t(200,138,a?'rotire orară':b?'rotire antiorară':'oprit','t-m','middle');
+  if(a&&b)s+=K.pill(120,170,'SCURTCIRCUIT!','bad');
+  return K.svg(280,190,K.defsArrow()+s,'Motor cu două sensuri');
+}
+
+/* ---------- Lecții ---------- */
+const lessons=[
+  {nav:'Ieșire cu releu',sub:'Q0.0 → contact → H1',kicker:'Ieșiri digitale',title:'PLC → lampă: ieșire cu releu',lead:'Când Q0.0 trece la 1, contactul ieșirii se închide și poate alimenta o lampă de 24 V.',tag:'Q0.0 · contact NO · H1',
+   theory:['O ieșire cu releu nu generează singură tensiune: contactul ei este un întrerupător comandat electric. Alimentarea sarcinii se aduce separat la borna COM (1L) a grupului de ieșiri.','Bitul %Q0.0 din program comandă bobina releului; contactul închide circuitul de câmp L+ → COM → Q0.0 → H1 → M.'],
+   steps:['Dă clic pe contactul sau pe bitul Q0.0 din schemă.','Urmărește închiderea contactului și aprinderea lămpii H1.','Oprește L+ de câmp: Q0.0 rămâne 1, dar lampa nu mai primește energie.'],
+   q:'La o ieșire cu releu, de unde provine energia care aprinde lampa?',a:['Din bitul Q0.0, fără alt conductor','Din sursa externă legată prin COM și contactul ieșirii','Din circuitul intrărilor digitale'],ok:1,why:'Bitul Q doar comandă contactul; energia vine din circuitul de câmp.'},
+  {nav:'Releu vs. PNP',sub:'Contact sau tranzistor',kicker:'Tipuri de ieșiri',title:'Ieșire cu releu sau ieșire tranzistorizată PNP',lead:'Compară cele două tehnologii în același circuit cu lampă.',tag:'Relay · PNP sourcing',
+   theory:['O ieșire PNP (sourcing) leagă electronic borna Q la L+ când comanda este activă. Este rapidă și nu se uzează, dar comută doar curent continuu, în limita curentului admis.','O ieșire cu releu comută un contact izolat: poate comanda și 230 V AC, dar este mai lentă și are un număr limitat de manevre.'],
+   steps:['Alege „Releu” și comută Q0.0; observă alimentarea prin COM.','Deconectează puntea L+ → COM: contactul acționează, dar lampa rămâne stinsă.','Alege „PNP”: Q0.0 furnizează L+ prin comutatorul electronic.'],
+   q:'Care afirmație descrie corect o ieșire tranzistorizată PNP?',a:['La Q = 1 furnizează L+ către sarcină, cu retur la 0 V','Are întotdeauna un contact complet izolat','La Q = 1 furnizează direct 230 V AC'],ok:0,why:'Ieșirea sourcing activă comută L+ spre sarcina de 24 V DC.'},
+  {nav:'Bobină și contacte K1',sub:'A1/A2 · 13–14 · 21–22',kicker:'Releu intermediar',title:'Releul intermediar K1',lead:'Comandă bobina K1 și urmărește cum contactele sale NO și NC schimbă două lămpi.',tag:'K1 · A1/A2 · 13–14 · 21–22',
+   theory:['Bobina K1 (A1–A2) și contactele ei sunt cuplate mecanic. La alimentarea bobinei, contactul NO 13–14 se închide, iar contactul NC 21–22 se deschide.','O diodă de stingere montată invers în paralel cu bobina de curent continuu preia energia la decuplare și limitează vârful de tensiune.'],
+   steps:['Comandă Q0.0 și urmărește simultan bobina și cele două contacte.','Verifică: cu K1 anclanșat, H1 verde se aprinde, iar H2 galbenă se stinge.','Dezactivează dioda D1, apoi oprește bobina și citește avertizarea.'],
+   q:'Ce se întâmplă cu contactul NC al lui K1 când bobina este alimentată?',a:['Rămâne închis','Se deschide','Devine contact de protecție PE'],ok:1,why:'Contactul NC este închis în repaus și se deschide când releul anclanșează.'},
+  {nav:'Panou de semnalizare',sub:'Q0.0 · Q0.1 · Q0.2',kicker:'Canale independente',title:'Trei ieșiri, trei lămpi',lead:'Fiecare lampă are comanda ei proprie, cu retur comun la 0 V.',tag:'Q0.0 · Q0.1 · Q0.2',
+   theory:['Ieșirile digitale sunt canale independente. Trei comutatoare PNP alimentează separat lămpile verde, galbenă și roșie.','Activarea unei ieșiri nu schimbă starea celorlalte; returul lor comun ajunge la borna M a sursei.'],
+   steps:['Pornește pe rând Q0.0, Q0.1 și Q0.2.','Încearcă orice combinație de lămpi aprinse.','Folosește „Secvență semafor” și urmărește ordinea verde → galben → roșu.'],
+   q:'Dacă Q0.0 și Q0.2 sunt 1, iar Q0.1 este 0, câte lămpi sunt aprinse?',a:['Una','Două','Trei'],ok:1,why:'H1 și H3 sunt alimentate, H2 rămâne stinsă.'},
+  {nav:'START / STOP',sub:'Program + contactor',kicker:'Automenținere',title:'START / STOP și automenținere',lead:'Programul din PLC ține contactorul K1 anclanșat după eliberarea butonului START, până la STOP.',tag:'I0.0 · I0.1 · Q0.0',
+   theory:['Automenținerea se scrie în program: K1_Motor = Stop AND (Start OR K1_Motor). START este un buton NO; STOP este cablat NC, deci în repaus intrarea lui este 1.','Ieșirea %Q0.0 comandă bobina contactorului K1, iar contactul de forță al lui K1 alimentează motorul. Oprirea de urgență cere circuite dedicate, nu doar program.'],
+   steps:['Ține apăsat START în panoul de intrări și eliberează-l: K1 rămâne anclanșat.','Urmărește ramura paralelă K1_Motor din rețeaua 1.','Apasă STOP: lanțul se întrerupe, K1 cade, motorul se oprește.'],
+   q:'De ce motorul continuă să funcționeze după eliberarea butonului START?',a:['Pentru că alimentarea nu mai poate fi întreruptă','Pentru că bitul K1_Motor se automenține cât timp Stop rămâne 1','Pentru că START devine automat contact NC'],ok:1,why:'Ramura de automenținere ține Q0.0 activ până când Stop deschide lanțul.'},
+  {nav:'Interblocare K1 / K2',sub:'Inversarea sensului',kicker:'Siguranță funcțională',title:'Interblocare între K1 și K2',lead:'Două sensuri opuse nu trebuie comandate simultan. Testează blocarea comenzii contrare.',tag:'Interlock · Q0.0 / Q0.1',
+   theory:['La inversarea sensului, fiecare contactor primește în rețeaua lui un contact NC al celuilalt. Comanda contrară devine posibilă numai după STOP.','Interblocarea software se dublează în instalația reală prin contacte auxiliare NC încrucișate și, unde există, prin blocaj mecanic între contactoare.'],
+   steps:['Apasă ÎNAINTE: K1 anclanșează și se automenține.','Fără STOP, apasă ÎNAPOI: comanda K2 este refuzată.','Apasă STOP, apoi ÎNAPOI: inversarea este permisă.'],
+   q:'De ce trebuie blocată comanda K2 când K1 este deja anclanșat?',a:['Pentru a evita acționarea simultană a celor două sensuri','Pentru a crește tensiunea sursei','Pentru a transforma o ieșire în intrare'],ok:0,why:'K1 și K2 împreună ar scurtcircuita două faze ale rețelei.'},
+  {nav:'Defecte și depanare',sub:'Q ≠ rezultat',kicker:'Diagnostic',title:'Diagnostic: Q0.0 = 1 nu garantează lampa aprinsă',lead:'Detectează bobine întrerupte, contacte blocate, lămpi arse și contacte sudate, cu voltmetrul virtual.',tag:'Q · K1 · contact · H1',
+   theory:['Diagnosticul separă comanda software, alimentarea bobinei, poziția contactelor și starea sarcinii. Tabelul din dreapta arată toate patru stările simultan.','Valorile voltmetrului sunt idealizate. Măsoară pe rând de la sursă spre sarcină până găsești punctul unde tensiunea dispare.'],
+   steps:['Activează Q0.0 și introdu pe rând defectele.','Compară stările: Q0.0, bobina K1, contactul 13–14, lampa H1.','Măsoară în punctele din schemă și găsește cauza pentru care Q0.0 = 1, dar H1 = 0.'],
+   q:'Q0.0 = 1, K1 anclanșat, contactul NO închis, 24 V pe borna lămpii; lampa rămâne stinsă. Ce defect este probabil?',a:['Bobina K1 întreruptă','Lampă arsă sau circuitul ei intern întrerupt','Ieșire PLC necomandată'],ok:1,why:'Comanda și tensiunea ajung la lampă, dar receptorul nu consumă curent.'}
+];
+
+PLCLab.module({
+  num:2,title:'Ieșiri și relee',
+  railNote:'Modulul 02 · ieșiri DQ, relee și contactoare. Simulare educațională offline.',
+  disclaimer:'Schemele sunt conceptuale. Curenții admiși, elementele de stingere și interblocările se aleg după manualul modulului și al contactorului. Oprirea de urgență necesită circuite de siguranță dedicate.',
+  lessons,
+  build(ctx){
+    const ui=ctx.ui;let sim=null,seqT=null;
+    const $=id=>ctx.lab.querySelector('#'+id);
+    function layoutSchema(){
+      if(sim){sim.destroy();sim=null}
+      ctx.lab.innerHTML=`<div class="kpis" id="kpis"></div><div class="lab"><section class="card"><div class="card-h"><div><h2>Schemă electrică interactivă</h2><small id="sub"></small></div><span class="chip acc">clic pe elemente</span></div><div class="card-b"><div class="stage scroll" id="sch"></div><div class="legend"><span><i class="sup"></i>alimentare +24 V</span><span><i class="on"></i>curent prin sarcină</span><span><i class="ret"></i>retur 0 V</span><span><i></i>fără curent</span></div></div></section><section class="card"><div class="card-h"><div><h2>Comenzi și monitorizare</h2><small>Ieșiri, alimentare, defecte</small></div></div><div id="ctl"></div></section></div>`;
+    }
+    function layoutSim(prog,field){
+      if(sim)sim.destroy();
+      ctx.lab.innerHTML=`<div id="simw"></div>`;
+      sim=PLCSim.create($('simw'),{device:'PLC_1 [CPU DC/DC/DC]',extraSide:true,hooks:{paint:s=>{const ex=s&&ctx.lab.querySelector('[data-r="extra"]');if(ex)ex.innerHTML=`<div class="sim-cap">Instalația <b>câmp</b></div>`+field(sim)}}});
+      sim.load(prog);
+    }
+    function render(){
+      const L=st.lesson;if(L===4||L===5)return;
+      const c=compute();
+      let k=ui.kpi('Bit program','%Q0.0 = '+(+!!(L===3?c.qs[0]:c.q)),(L===3?c.qs[0]:c.q)?'on':'')+ui.kpi('L+ câmp',st.field?'24 V':'OPRIT',st.field?'on':'bad');
+      if(L<=1)k+=ui.kpi('Tip ieșire',c.type==='relay'?'Releu':'PNP')+ui.kpi('Lampa H1',c.lamp?'APRINSĂ':'STINSĂ',c.lamp?'on':'');
+      if(L===2)k+=ui.kpi('Bobina K1',c.coil?'ANCLANȘAT':'REPAUS',c.coil?'on':'')+ui.kpi('H1 / H2',`${c.lamp?'ON':'off'} / ${c.lamp2?'ON':'off'}`);
+      if(L===3)k+=ui.kpi('Lămpi aprinse',String(c.lamps.filter(Boolean).length),c.lamps.some(Boolean)?'on':'');
+      if(L===6)k+=ui.kpi('Bobina K1',c.coil?'ANCLANȘAT':'REPAUS',c.coil?'on':'')+ui.kpi('Lampa H1',c.lamp?'APRINSĂ':'STINSĂ',c.lamp?'on':(c.q?'bad':''));
+      $('kpis').innerHTML=k;
+      $('sub').textContent=L<=1?(c.type==='relay'?'Contact uscat · COM → Q0.0 → H1':'Comutator PNP · L+ → Q0.0 → H1'):L===2?'Bobina K1 cu diodă D1 · contacte NO și NC':L===3?'Trei canale PNP · retur comun':'Q0.0 → K1 → 13–14 → H1';
+      $('sch').innerHTML=L<=1?schemaLamp(c):L===3?schemaThree(c):schemaRelay(c,L===6);
+      let h='';
+      if(L===3)h+=ui.ctl('Ieșiri',`<div class="btns" style="display:grid;gap:6px">${[0,1,2].map(i=>`<button type="button" class="btn big ${st.q[i]?'on':''}" data-q="${i}" style="min-height:44px;justify-content:space-between"><span>Q0.${i} · H${i+1} ${['verde','galbenă','roșie'][i]}</span><span class="mono">${+st.q[i]}</span></button>`).join('')}</div><div class="btns grid2" style="margin-top:8px"><button type="button" class="btn" data-a="alloff">Toate OFF</button><button type="button" class="btn ${seqT?'pri':''}" data-a="seq">${seqT?'⏸ Oprește':'Secvență semafor'}</button></div>`);
+      else h+=ui.ctl('Comandă din program',`<button type="button" class="btn big ${st.q[0]?'on':''}" data-q="0">${st.q[0]?'%Q0.0 = 1 · apasă pentru 0':'%Q0.0 = 0 · apasă pentru 1'}</button>`);
+      if(L===1)h+=ui.ctl('Tip de ieșire',ui.seg('type',[['relay','Releu'],['pnp','Tranzistor PNP']],st.type))+(st.type==='relay'?ui.ctl('Punte L+ → COM',ui.sw('feed',st.feed,'Punte COM legată','fără ea, contactul nu are ce comuta')):'');
+      if(L===2)h+=ui.ctl('Element de stingere',ui.sw('diode',st.diode,'Dioda D1','în paralel cu bobina K1'));
+      if(L===6)h+=ui.ctl('Defect introdus',`<div class="seg wrap">${[['none','Fără defect'],['coilOpen','Bobină întreruptă'],['stuckOpen','Contact blocat deschis'],['lampOpen','Lampă arsă'],['welded','Contact sudat']].map(([v,l])=>`<button type="button" class="${st.fault===v?'sel':''}" data-set="fault" data-v="${v}">${l}</button>`).join('')}</div>`)+ui.ctl('Punct de măsură',ui.seg('probe',[['plus','L+'],['a1','A1'],['contact','după contact'],['lamp','lampă']],st.probe));
+      h+=ui.ctl('Alimentări',ui.sw('power',st.power,'Alimentare PLC','CPU și logica ieșirilor')+ui.sw('field',st.field,'L+ de câmp','alimentarea sarcinilor'));
+      let w='';
+      if(L===6)w=ui.wrow('Comandă %Q0.0',c.q?'1':'0',c.q?'on':'off')+ui.wrow('Bobina K1',c.coil?'anclanșat':'repaus',c.coil?'on':'off')+ui.wrow('Contact 13–14',c.contact?'închis':'deschis',c.contact?'on':'off')+ui.wrow('Lampa H1',c.lamp?'aprinsă':'stinsă',c.lamp?'on':(c.q?'bad':'off'))+ui.wrow('Voltmetru',probeV(c),'warn','punct: '+st.probe);
+      else if(L===3)w=c.qs.map((q,i)=>ui.wrow(`%Q0.${i}`,q?'TRUE':'FALSE',q?'on':'off',`H${i+1}`)).join('');
+      else if(L===2)w=ui.wrow('%Q0.0',c.q?'TRUE':'FALSE',c.q?'on':'off')+ui.wrow('13–14 (NO)',c.coil?'închis':'deschis',c.coil?'on':'off')+ui.wrow('21–22 (NC)',c.coil?'deschis':'închis',c.coil?'off':'on');
+      else w=ui.wrow('%Q0.0',c.q?'TRUE':'FALSE',c.q?'on':'off','bit în imaginea ieșirilor')+ui.wrow('Tensiune pe H1',c.v,c.lamp?'on':'');
+      h+=`<div class="ctl"><div class="ctl-l"><span>Monitorizare</span></div><div class="watch">${w}</div><div style="margin-top:10px">${ui.note(c.msg[0],c.msg[1])}</div></div>`;
+      $('ctl').innerHTML=h;
+    }
+    function stopSeq(){clearInterval(seqT);seqT=null}
+    function toggleQ(i){
+      if(st.lesson===2&&st.q[0]&&i===0){st.transient=true;setTimeout(()=>{st.transient=false;render()},1600)}
+      st.q[i]=!st.q[i];render();
+    }
+    ctx.lab.addEventListener('click',e=>{
+      if(sim&&e.target.closest('.sim'))return;
+      const h=e.target.closest('[data-hit]');
+      if(h){const k=h.dataset.hit;if(/^q\d$/.test(k))toggleQ(+k[1]);else if(k==='diode'){st.diode=!st.diode;render()}else if(k.startsWith('probe:')){st.probe=k.slice(6);render()}return}
+      const b=e.target.closest('[data-q],[data-set],[data-sw],[data-a]');if(!b)return;
+      if(b.dataset.q!==undefined){toggleQ(+b.dataset.q);return}
+      if(b.dataset.set){st[b.dataset.set]=b.dataset.v;render();return}
+      if(b.dataset.sw){const k=b.dataset.sw;st[k]=!st[k];render();return}
+      if(b.dataset.a==='alloff'){stopSeq();st.q=[false,false,false];render()}
+      if(b.dataset.a==='seq'){if(seqT){stopSeq();render()}else{let i=0;const step=()=>{st.q=[i===0,i===1,i===2];i=(i+1)%3;render()};step();seqT=setInterval(step,1100);render()}}
+    });
+    ctx.lab.addEventListener('keydown',e=>{const h=e.target.closest('[data-hit]');if(h&&(e.key==='Enter'||e.key===' ')){e.preventDefault();h.dispatchEvent(new MouseEvent('click',{bubbles:true}))}});
+    return {show(i){
+      stopSeq();
+      Object.assign(st,{lesson:i,power:true,field:true,q:[false,false,false],type:'relay',feed:true,diode:true,transient:false,fault:'none',probe:'lamp'});
+      if(i===4)layoutSim(progLatch,fieldLatch);
+      else if(i===5)layoutSim(progRev,fieldRev);
+      else{layoutSchema();render()}
+    }};
+  }
+});
+})();
+</script>
+</body>
+</html>

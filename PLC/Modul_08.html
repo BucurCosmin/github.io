@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PLC LAB — Modul 08 · Foraj și rezervor</title>
+<script>try{var t=JSON.parse(localStorage.getItem('plclab_theme'));if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="stylesheet" href="assets/plclab.css">
+<link rel="stylesheet" href="assets/plcsim.css">
+<style>
+.panel-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pbtn{display:flex;align-items:center;justify-content:center;gap:9px;min-height:52px;border-radius:11px;border:1px solid var(--line2);background:var(--panel);font-weight:750;font-size:14px;user-select:none;-webkit-user-select:none;touch-action:none}
+.pbtn i{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;color:#fff;font:800 11px var(--font);font-style:normal;box-shadow:inset 0 -2px 0 rgba(0,0,0,.2)}
+.pbtn.st i{background:#1e9e4a}.pbtn.sp i{background:#d23b3b}.pbtn.rs i{background:#e0a400}
+.pbtn.pressed i{transform:translateY(1px);box-shadow:inset 0 2px 3px rgba(0,0,0,.35)}
+.tests{display:grid;gap:8px}
+.test{display:grid;grid-template-columns:28px 1fr;gap:10px;align-items:start;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.test.ok{border-color:color-mix(in srgb,var(--on) 40%,transparent);background:var(--on-soft)}
+.test .ck{width:24px;height:24px;border-radius:50%;border:2px solid var(--line2);display:grid;place-items:center;font:800 13px var(--font);color:#fff}
+.test.ok .ck{background:var(--on);border-color:var(--on)}
+.test b{display:block;font-size:14px}
+.test small{color:var(--muted);font-size:12.5px}
+.iot td b{font-family:var(--mono)}
+.hidden{display:none!important}
+.pidbig .t-s{font-size:15px}.pidbig .t-h{font-size:21px}.pidbig .t-b{font-size:17px}.pidbig .t-warn{font-size:15px}
+.flowp{animation:flowp .6s linear infinite}@keyframes flowp{to{stroke-dashoffset:-18}}
+</style>
+</head>
+<body>
+<noscript>Acest curs interactiv are nevoie de JavaScript.</noscript>
+<script src="assets/plclab.js"></script>
+<script src="assets/schema.js"></script>
+<script src="assets/plcsim.js"></script>
+<script>
+(function(){
+'use strict';
+const K=SCH;
+const {S,P,NO,NC,CMP,COIL,SET,RST}=PLCSim.L;
+const LOW=35,HIGH=85,MINW=20;
+const pr={well:75,tank:30,demand:40,play:true,therm:true,sensorFault:false,pump:false};
+const tests=[
+  {id:'auto',t:'Pornire automată',d:'În AUTO, cu sistemul activ, rezervorul coboară sub 35 % și pompa pornește.'},
+  {id:'autostop',t:'Oprire automată la 85 %',d:'Pompa se oprește singură când rezervorul atinge pragul superior.'},
+  {id:'stop',t:'STOP are prioritate',d:'Cu pompa pornită, apasă STOP: pompa se oprește imediat.'},
+  {id:'manual',t:'Regim MANUAL',d:'Comută pe MANUAL și pornește pompa din START, fără cerere de nivel.'},
+  {id:'therm',t:'Protecție termică',d:'Declanșează F1: pompa se oprește și alarma rămâne memorată.'},
+  {id:'dry',t:'Protecție la mers în gol',d:'Scade forajul sub 20 %: pompa se oprește și apare alarma.'},
+  {id:'reset',t:'Resetarea alarmei',d:'După remedierea defectului, RESET stinge alarma.'}
+];
+const passed=new Set();
+
+const program={tags:[
+  {name:'Start',addr:'%I0.0',io:'push',label:'START',comment:'buton NO, panou local'},
+  {name:'Stop',addr:'%I0.1',io:'stop',label:'STOP',comment:'buton NC, 1 în repaus'},
+  {name:'Auto',addr:'%I0.2',io:'switch',init:true,label:'AUTO / MAN',comment:'1 = AUTO, 0 = MANUAL'},
+  {name:'F1_OK',addr:'%I0.3',io:'process',init:true,comment:'contact NC releu termic, 1 = OK'},
+  {name:'Foraj_OK',addr:'%I0.4',io:'process',init:true,comment:'plutitor foraj, 1 = apă peste 20 %'},
+  {name:'Senzor_OK',addr:'%I0.5',io:'process',init:true,comment:'diagnostic traductor nivel, 1 = OK'},
+  {name:'Reset',addr:'%I0.6',io:'push',color:'ye',key:'R',label:'RESET',comment:'confirmare alarmă'},
+  {name:'Nivel',addr:'%IW64',type:'Int',io:'process',init:30,comment:'nivel rezervor, % (scalat)',fmtWatch:v=>v+' %',max:100},
+  {name:'Pompa',addr:'%Q0.0',comment:'contactor K1 pompă'},
+  {name:'H_Functionare',addr:'%Q0.1',comment:'lampă verde'},
+  {name:'H_Alarma',addr:'%Q0.2',comment:'lampă roșie'},
+  {name:'Sistem_activ',addr:'%M0.0',comment:'memorie START/STOP'},
+  {name:'Alarma',addr:'%M0.1',comment:'alarmă memorată'},
+  {name:'Protectii_OK',addr:'%M0.2',comment:'permisiune de funcționare'},
+  {name:'Cerere_auto',addr:'%M0.3',comment:'cerere de pompare cu histerezis'}],
+ networks:[
+  {title:'Sistem activ: START / STOP cu automenținere',logic:S(NO('Stop'),P(NO('Start'),NO('Sistem_activ'))),out:[COIL('Sistem_activ')]},
+  {title:'Memorarea alarmei',comment:'Orice defect setează bitul Alarma; el rămâne 1 până la RESET.',logic:P(NC('F1_OK'),NC('Foraj_OK'),NC('Senzor_OK')),out:[SET('Alarma')]},
+  {title:'Resetarea alarmei, numai după remedierea defectului',logic:S(NO('Reset'),NO('F1_OK'),NO('Foraj_OK'),NO('Senzor_OK')),out:[RST('Alarma')]},
+  {title:'Permisiunea de funcționare (protecții)',logic:S(NO('F1_OK'),NO('Foraj_OK'),NO('Senzor_OK'),NC('Alarma')),out:[COIL('Protectii_OK')]},
+  {title:'Cerere automată: pornire sub 35 %',logic:S(NO('Auto'),NO('Sistem_activ'),CMP('<=','Nivel',LOW)),out:[SET('Cerere_auto')]},
+  {title:'Oprire automată: peste 85 %, STOP sau MANUAL',logic:P(CMP('>=','Nivel',HIGH),NC('Sistem_activ'),NC('Auto')),out:[RST('Cerere_auto')]},
+  {title:'Comanda pompei',comment:'AUTO: după cererea de nivel. MANUAL: după START. Protecțiile au prioritate în ambele regimuri.',logic:S(NO('Protectii_OK'),P(S(NO('Auto'),NO('Cerere_auto')),S(NC('Auto'),NO('Sistem_activ')))),out:[COIL('Pompa')]},
+  {title:'Lampa de funcționare',logic:NO('Pompa'),out:[COIL('H_Functionare')]},
+  {title:'Lampa de alarmă',logic:NO('Alarma'),out:[COIL('H_Alarma')]}],
+ trace:['Sistem_activ','Cerere_auto','Pompa','Alarma','Nivel']};
+
+/* ---------- P&ID ---------- */
+function pid(sim){
+  const g=n=>sim?sim.get(n):false;
+  const pump=!!(sim&&sim.sim.tags.Pompa.field),alarm=!!(sim&&sim.sim.tags.H_Alarma.field),run=!!(sim&&sim.sim.tags.H_Functionare.field);
+  const ww=pr.well,tt=pr.tank;
+  let s=`<defs><linearGradient id="aq" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset="1" stop-color="#1d4ed8"/></linearGradient></defs>`;
+  // foraj
+  s+=`<rect x="40" y="60" width="170" height="380" rx="8" fill="var(--sunken)" stroke="var(--dev-line)" stroke-width="2"/>`;
+  s+=`<rect x="42" y="${438-376*ww/100}" width="166" height="${376*ww/100}" fill="url(#aq)" opacity=".75"/>`;
+  const ym=438-376*MINW/100;
+  s+=`<line x1="40" y1="${ym}" x2="210" y2="${ym}" stroke="var(--warn)" stroke-width="2" stroke-dasharray="7 5"/>`+K.t(216,ym+4,'min 20 %','t-warn');
+  s+=K.t(125,44,`FORAJ · ${ww.toFixed(0)} %`,'t-h','middle');
+  s+=`<rect x="95" y="356" width="60" height="56" rx="12" class="box ${pump?'on':''}"/><text class="t-b" x="125" y="389" text-anchor="middle">M1</text>`;
+  s+=K.t(125,462,'pompă submersibilă','t-s','middle');
+  // conductă
+  const pipe='M125 356V140H470V100H640';
+  s+=`<path d="${pipe}" fill="none" stroke="var(--dev-line)" stroke-width="14" stroke-linejoin="round" stroke-linecap="round"/><path d="${pipe}" fill="none" stroke="${pump?'#38bdf8':'var(--sunken)'}" stroke-width="8" stroke-linejoin="round" stroke-linecap="round"/>`;
+  if(pump)s+=`<path class="flowp" d="${pipe}" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="4 14" stroke-linecap="round"/>`;
+  s+=K.t(300,128,pump?'refulare · debit':'refulare · fără debit','t-s','middle');
+  // rezervor
+  s+=`<rect x="620" y="80" width="250" height="330" rx="10" fill="var(--sunken)" stroke="var(--dev-line)" stroke-width="2"/>`;
+  s+=`<rect x="622" y="${408-326*tt/100}" width="246" height="${326*tt/100}" fill="url(#aq)" opacity=".75"/>`;
+  const yh=408-326*HIGH/100,yl=408-326*LOW/100;
+  s+=`<line x1="620" y1="${yh}" x2="870" y2="${yh}" stroke="var(--warn)" stroke-width="2" stroke-dasharray="7 5"/><line x1="620" y1="${yl}" x2="870" y2="${yl}" stroke="var(--warn)" stroke-width="2" stroke-dasharray="7 5"/>`;
+  s+=K.t(876,yh+5,'85 %','t-warn')+K.t(876,yl+5,'35 %','t-warn');
+  s+=K.t(745,64,`REZERVOR · ${tt.toFixed(0)} %`,'t-h','middle');
+  // traductor nivel
+  s+=`<line x1="870" y1="170" x2="910" y2="170" stroke="var(--dev-line)" stroke-width="2"/><circle cx="932" cy="170" r="22" class="box ${pr.sensorFault?'bad':''}"/><text class="t-b" x="932" y="176" text-anchor="middle">LT</text>`+K.t(932,214,pr.sensorFault?'defect':'%IW64','t-s','middle');
+  // consum
+  s+=`<path d="M745 410V440H900" fill="none" stroke="var(--dev-line)" stroke-width="10"/>`+K.t(745,466,`consum ${pr.demand} %`,'t-s','middle');
+  // tablou
+  s+=`<rect x="300" y="250" width="200" height="130" rx="10" class="box mod"/>`+K.t(400,276,'TABLOU PLC','t-b','middle');
+  const lamp=(x,on,col,l)=>`<circle cx="${x}" cy="318" r="13" fill="${on?col:'var(--led-off)'}" stroke="var(--dev-line)" stroke-width="1.5"${on?` style="filter:drop-shadow(0 0 6px ${col})"`:''}/>`+K.t(x,352,l,'t-s','middle');
+  s+=lamp(345,run,'#22c55e','POMPĂ')+lamp(400,alarm,'#ef4444','ALARMĂ')+lamp(455,!!(sim&&sim.get('Sistem_activ')),'#f5b301','ACTIV');
+  s+=K.t(400,372,sim&&sim.get('Auto')?'regim AUTO':'regim MANUAL','t-s','middle');
+  return K.svg(980,480,s,`Foraj ${ww.toFixed(0)} %, rezervor ${tt.toFixed(0)} %, pompa ${pump?'pornită':'oprită'}`);
+}
+
+const lessons=[
+  {nav:'Instalația',sub:'Proces și panou',kicker:'De la proces la program',title:'Automatizarea unei pompe de foraj',lead:'O pompă submersibilă umple un rezervor din care se consumă apă. PLC-ul pornește și oprește pompa după nivel și o protejează.',tag:'Studiu de caz',
+   theory:['În AUTO, pompa pornește când rezervorul coboară la 35 % și se oprește la 85 %. Diferența dintre praguri (histerezisul) evită pornirile și opririle dese.','Protecțiile au prioritate: releul termic F1, nivelul minim din foraj (mers în gol) și defectul traductorului de nivel opresc pompa și memorează alarma.'],
+   steps:['Apasă START ca să activezi sistemul și urmărește umplerea rezervorului.','Mărește consumul și observă cum pompa pornește și se oprește singură.','Declanșează F1, apoi resetează alarma.'],
+   q:'Ce rol are histerezisul dintre 35 % și 85 %?',a:['Evită pornirile și opririle repetate ale pompei','Crește presiunea în conductă','Măsoară debitul pompei'],ok:0,why:'Cu un singur prag, pompa ar porni și s-ar opri foarte des în jurul lui.'},
+  {nav:'Schema logică',sub:'FBD înainte de Ladder',kicker:'Logică',title:'Schema logică: aceeași logică, desenată cu blocuri',lead:'Programul real, afișat în FBD: blocuri ȘI (&), SAU (>=1), SET și RESET.',tag:'FBD',
+   theory:['Înainte de Ladder, logica se descrie cu blocuri: cererea automată este o memorie SET/RESET, iar comanda pompei este un ȘI între permisiunea protecțiilor și cererea din regimul activ.','Simulatorul de mai jos rulează exact programul care comandă procesul de sus. Poți comuta oricând între FBD și LAD.'],
+   steps:['Urmărește rețeaua 7 (Comanda pompei) în timp ce pompa pornește.','Declanșează F1: Protectii_OK cade și blochează ambele regimuri.','Comută pe LAD ca să vezi aceeași rețea cu contacte.'],
+   q:'Ce se întâmplă cu o comandă MANUAL dacă releul termic F1 a declanșat?',a:['Pompa pornește oricum','Pompa rămâne oprită: protecțiile au prioritate','CPU trece în STOP'],ok:1,why:'Protectii_OK este în serie cu ambele ramuri ale comenzii pompei.'},
+  {nav:'Program Ladder',sub:'Execuție online',kicker:'Implementare',title:'Programul Ladder, executat online',lead:'Nouă rețele LAD comandă procesul în timp real. Urmărește fluxul de putere și valorile comparate.',tag:'OB1 · 9 rețele',
+   theory:['Comparațiile „Nivel <= 35” și „Nivel >= 85” citesc valoarea scalată a traductorului (%IW64). Bitul Cerere_auto este setat la pragul de jos și resetat la cel de sus.','Alarma este memorată cu SET și se poate reseta doar dacă toate defectele au dispărut (rețeaua 3). Așa operatorul vede și defectele trecătoare.'],
+   steps:['Pornește în AUTO și urmărește rețelele 5 și 6 la atingerea pragurilor.','Deschide diagrama de timp: vezi histerezisul între Cerere_auto și Nivel.','Pune CPU în STOP: ieșirile trec în 0 și pompa se oprește.'],
+   q:'De ce bitul Alarma este memorat cu SET / RESET și nu cu o bobină simplă?',a:['Ca alarma să rămână activă până la confirmare, chiar dacă defectul dispare','Pentru că bobinele simple nu funcționează cu intrări','Ca pompa să pornească mai repede'],ok:0,why:'O bobină simplă ar stinge alarma imediat ce defectul dispare, iar operatorul nu ar afla de el.'},
+  {nav:'I/O și teste',sub:'Punere în funcțiune',kicker:'Verificare',title:'Tabelul I/O și testele de punere în funcțiune',lead:'Verifică fiecare semnal și treci prin testele de punere în funcțiune. Testele se bifează singure când le îndeplinești.',tag:'Commissioning',
+   theory:['Tabelul de intrări și ieșiri leagă fiecare bornă de semnalul din instalație. La punerea în funcțiune se verifică fiecare semnal, apoi fiecare funcție.','Testele de protecție se fac cu procesul în stare sigură. În instalațiile reale, protecțiile esențiale se realizează și independent de program.'],
+   steps:['Parcurge tabelul I/O și compară stările cu panoul.','Execută pe rând testele din listă.','Când toate sunt bifate, programul tău de test este complet.'],
+   q:'La punerea în funcțiune, rezervorul trece de 85 % și pompa nu se oprește. Ce verifici întâi?',a:['Valoarea citită a nivelului și comparația >= 85 din rețeaua de oprire','Culoarea lămpii de funcționare','Tensiunea de alimentare a monitorului'],ok:0,why:'Lanțul traductor → %IW64 → scalare → comparație decide oprirea automată.'}
+];
+
+PLCLab.module({
+  num:8,title:'Foraj și rezervor',
+  railNote:'Modulul 08 · studiu de caz complet: proces, logică, program Ladder, teste de punere în funcțiune.',
+  disclaimer:'Simulare educațională, nu un program validat pentru o instalație reală. Protecțiile esențiale (termic, mers în gol, oprire de urgență) se proiectează și se cablează independent de programul PLC.',
+  lessons,
+  build(ctx){
+    const ui=ctx.ui;
+    ctx.lab.innerHTML=`<div class="kpis" id="kpis"></div>
+    <div class="lab"><section class="card"><div class="card-h"><div><h2>Schema tehnologică animată</h2><small>Foraj → pompă M1 → refulare → rezervor → consum</small></div><span class="chip" id="pchip"></span></div><div class="card-b"><div class="stage pidbig" id="pid"></div><div style="margin-top:10px" id="pnote"></div></div></section>
+    <section class="card"><div class="card-h"><div><h2>Panou local de comandă</h2><small>Butoane, selector, protecții, proces</small></div></div><div id="panel"></div></section></div>
+    <div id="simw" style="margin-top:16px"></div><div id="extra" style="margin-top:16px"></div>`;
+    const $=id=>ctx.lab.querySelector('#'+id);
+    let L=0,prevPump=false,prevAlarm=false,stopSeenWhileRun=false;
+    const sim=PLCSim.create($('simw'),{device:'Pompare [CPU DC/DC/DC]',block:'Main [OB1]',inputs:false,cpuShort:'Pompare',
+      hooks:{
+        beforeScan(s){
+          const t=s.tags;
+          t.F1_OK.field=pr.therm;
+          t.Foraj_OK.field=pr.well>MINW;
+          t.Senzor_OK.field=!pr.sensorFault;
+          t.Nivel.field=pr.sensorFault?0:Math.round(pr.tank);
+        },
+        afterScan(s){pr.pump=!!s.tags.Pompa.field;detect(s)}
+      }});
+    sim.load(program);
+    function detect(s){
+      const t=s.tags,pump=!!t.Pompa.field,alarm=!!t.Alarma.value;
+      if(t.Auto.value&&t.Sistem_activ.value&&pump&&pr.tank<=LOW+3)passed.add('auto');
+      if(prevPump&&!pump&&t.Auto.value&&pr.tank>=HIGH-1)passed.add('autostop');
+      if(prevPump&&!pump&&!t.Stop.field)passed.add('stop');
+      if(!t.Auto.value&&pump)passed.add('manual');
+      if(!pr.therm&&alarm&&!pump)passed.add('therm');
+      if(pr.well<=MINW&&alarm&&!pump)passed.add('dry');
+      if(prevAlarm&&!alarm)passed.add('reset');
+      prevPump=pump;prevAlarm=alarm;
+    }
+    // modelul fizic
+    setInterval(()=>{
+      if(!pr.play){return}
+      const dt=0.1;
+      if(pr.pump){pr.well=Math.max(0,pr.well-2.2*dt);pr.tank=Math.min(100,pr.tank+4.5*dt)}
+      else pr.well=Math.min(100,pr.well+0.9*dt);
+      pr.tank=Math.max(0,pr.tank-pr.demand/100*2.6*dt);
+      paint();
+    },100);
+    function paint(){
+      const t=sim.sim.tags,pump=!!t.Pompa.field,alarm=!!t.H_Alarma.field;
+      $('kpis').innerHTML=ui.kpi('Foraj · nivel',pr.well.toFixed(1)+' %',pr.well<=MINW?'bad':'')+ui.kpi('Rezervor · nivel',pr.tank.toFixed(1)+' %','acc')+ui.kpi('Pompă · %Q0.0',pump?'PORNITĂ':'OPRITĂ',pump?'on':'')+ui.kpi('Regim',t.Auto.value?'AUTO':'MANUAL')+ui.kpi('Alarme',alarm?'ACTIVĂ':'OK',alarm?'bad':'on');
+      $('pid').innerHTML=pid(sim);
+      $('pchip').textContent=pr.play?'simulare dinamică':'pauză';$('pchip').className='chip '+(pr.play?'on':'');
+      let n,c='';
+      if(alarm){const why=[];if(!pr.therm)why.push('releul termic F1 a declanșat');if(pr.well<=MINW)why.push('forajul este sub nivelul minim');if(pr.sensorFault)why.push('traductorul de nivel este defect');n=`<b>Alarmă memorată.</b> ${why.length?'Cauză: '+why.join(', ')+'.':'Defectul a dispărut: apasă RESET.'}`;c='bad'}
+      else if(!t.Sistem_activ.value){n='Sistemul este oprit. Apasă <b>START</b> ca să îl activezi.';c='warn'}
+      else if(pump){n=t.Auto.value?`Pompa umple rezervorul și se va opri la ${HIGH} %.`:'Pompa merge în regim MANUAL, la comanda operatorului.';c='ok'}
+      else n=t.Auto.value?`Sistem activ în AUTO. Pompa pornește când rezervorul coboară la ${LOW} %.`:'Sistem în MANUAL: pompa este oprită.';
+      $('pnote').innerHTML=ui.note(n,c);
+      const pl=ctx.lab.querySelector('[data-pv]');
+      if(pl){ctx.lab.querySelectorAll('[data-pv]').forEach(el=>{const k=el.dataset.pv;el.textContent=k==='well'?pr.well.toFixed(0)+' %':k==='tank'?pr.tank.toFixed(0)+' %':pr.demand+' %'});
+        ctx.lab.querySelectorAll('[data-pr]').forEach(r=>{if(document.activeElement!==r)r.value=Math.round(pr[r.dataset.pr])})}
+      ctx.lab.querySelectorAll('[data-tg2]').forEach(b=>{const k=b.dataset.tg2;const on=k==='auto'?!!t.Auto.field:k==='therm'?!pr.therm:k==='sensor'?pr.sensorFault:pr.play;b.classList.toggle('on',on);b.setAttribute('aria-checked',String(on))});
+      if(L===3)renderExtra();
+    }
+    function renderPanel(){
+      $('panel').innerHTML=`<div class="ctl"><div class="panel-btns"><button type="button" class="pbtn st" data-push="Start"><i>I</i>START</button><button type="button" class="pbtn sp" data-push="Stop"><i>0</i>STOP</button></div><button type="button" class="pbtn rs" data-push="Reset" style="width:100%;margin-top:8px"><i>R</i>RESET ALARMĂ</button></div>
+      <div class="ctl">${tg('auto','Selector AUTO / MANUAL','pornit = AUTO')}${tg('therm','Declanșează termicul F1','protecție motor')}${tg('sensor','Defect traductor nivel','LT · %IW64')}</div>
+      <div class="ctl"><div class="ctl-l"><span>Nivel foraj</span><b data-pv="well"></b></div><input type="range" min="0" max="100" value="${Math.round(pr.well)}" data-pr="well" aria-label="Nivel foraj">
+      <div class="ctl-l" style="margin-top:12px"><span>Nivel rezervor</span><b data-pv="tank"></b></div><input type="range" min="0" max="100" value="${Math.round(pr.tank)}" data-pr="tank" aria-label="Nivel rezervor">
+      <div class="ctl-l" style="margin-top:12px"><span>Consum de apă</span><b data-pv="demand"></b></div><input type="range" min="0" max="100" step="5" value="${pr.demand}" data-pr="demand" aria-label="Consum"></div>
+      <div class="ctl">${tg('play','Simulare dinamică','nivelurile evoluează în timp')}<div class="btns" style="margin-top:8px"><button type="button" class="btn sm" data-a="scen">Exemplu: ciclu AUTO</button><button type="button" class="btn sm" data-a="rst">↺ Repornește procesul</button></div></div>`;
+    }
+    function tg(k,label,sub){return `<div class="tgl"><span>${label}<small>${sub}</small></span><button type="button" class="sw" role="switch" aria-checked="false" data-tg2="${k}" aria-label="${label}"></button></div>`}
+    function renderExtra(){
+      if(L!==3){$('extra').innerHTML='';return}
+      const t=sim.sim.tags;
+      const rows=program.tags.filter(x=>x.addr.startsWith('%I')||x.addr.startsWith('%Q')).map(x=>{const tg=t[x.name];const v=tg.field;const val=tg.type==='Int'?v+' %':(v?'1':'0');return `<tr><td class="mono">${x.addr}</td><td><b>"${x.name}"</b></td><td>${ctx.esc(x.comment||'')}</td><td class="mono" style="font-weight:700;color:${tg.type==='Int'?'var(--accent)':v?'var(--on)':'var(--muted)'}">${val}</td></tr>`}).join('');
+      $('extra').innerHTML=`<div class="learn" style="margin-top:0"><section class="card"><div class="card-h"><div><h2>Tabel I/O</h2><small>Stări live la borne</small></div><span class="chip acc">PLC 24 V DC</span></div><div class="card-b flush" style="overflow-x:auto"><table class="tbl iot"><thead><tr><th>Adresă</th><th>Simbol</th><th>Semnal</th><th>Stare</th></tr></thead><tbody>${rows}</tbody></table></div></section>
+      <section class="card"><div class="card-h"><div><h2>Teste de punere în funcțiune</h2><small>${passed.size} din ${tests.length} îndeplinite</small></div>${passed.size===tests.length?'<span class="chip on">complet</span>':''}</div><div class="card-b"><div class="tests">${tests.map(x=>`<div class="test ${passed.has(x.id)?'ok':''}"><span class="ck">${passed.has(x.id)?'✓':''}</span><span><b>${x.t}</b><small>${x.d}</small></span></div>`).join('')}</div></div></section></div>`;
+    }
+    ctx.lab.addEventListener('pointerdown',e=>{
+      const b=e.target.closest('[data-push]');if(!b)return;e.preventDefault();
+      const n=b.dataset.push;b.classList.add('pressed');sim.press(n,true);
+      const up=()=>{b.classList.remove('pressed');sim.press(n,false);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up)};
+      window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);
+    });
+    ctx.lab.addEventListener('keydown',e=>{const b=e.target.closest('[data-push]');if(!b||(e.key!==' '&&e.key!=='Enter')||e.repeat)return;e.preventDefault();b.classList.add('pressed');sim.press(b.dataset.push,true)});
+    ctx.lab.addEventListener('keyup',e=>{const b=e.target.closest('[data-push]');if(!b||(e.key!==' '&&e.key!=='Enter'))return;b.classList.remove('pressed');sim.press(b.dataset.push,false)});
+    ctx.lab.addEventListener('click',e=>{
+      if(e.target.closest('.sim'))return;
+      const t=e.target.closest('[data-tg2]');
+      if(t){const k=t.dataset.tg2;if(k==='auto'){sim.field('Auto',!sim.field('Auto'))}else if(k==='therm')pr.therm=!pr.therm;else if(k==='sensor')pr.sensorFault=!pr.sensorFault;else if(k==='play')pr.play=!pr.play;sim.scan();paint();return}
+      const a=e.target.closest('[data-a]');
+      if(a&&a.dataset.a==='scen'){pr.tank=40;pr.well=80;pr.demand=60;pr.therm=true;pr.sensorFault=false;pr.play=true;sim.field('Auto',true);sim.press('Start',true);setTimeout(()=>sim.press('Start',false),200);renderPanel();paint()}
+      if(a&&a.dataset.a==='rst'){Object.assign(pr,{well:75,tank:30,demand:40,play:true,therm:true,sensorFault:false});sim.reset();renderPanel();paint()}
+    });
+    ctx.lab.addEventListener('input',e=>{const r=e.target.closest('[data-pr]');if(!r)return;pr[r.dataset.pr]=+r.value;paint()});
+    renderPanel();
+    return {show(i){
+      L=i;
+      $('simw').classList.toggle('hidden',!(i===1||i===2));
+      if(i===1||i===2){sim.sim.view=i===1?'FBD':'LAD';sim.paint(true)}
+      paint();renderExtra();
+    }};
+  }
+});
+})();
+</script>
+</body>
+</html>

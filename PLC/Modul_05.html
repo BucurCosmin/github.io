@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PLC LAB — Modul 05 · Conversie analog–digitală</title>
+<script>try{var t=JSON.parse(localStorage.getItem('plclab_theme'));if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="stylesheet" href="assets/katex/katex.min.css">
+<link rel="stylesheet" href="assets/plclab.css">
+<style>.calc{font:600 13.5px/1.75 var(--mono);background:var(--sunken);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-top:12px;overflow-x:auto;color:var(--ink)}.calc em{font-style:normal;color:var(--accent)}.cap{font-size:12.5px;color:var(--muted);margin:10px 0 0}</style>
+</head>
+<body>
+<noscript>Acest curs interactiv are nevoie de JavaScript.</noscript>
+<script src="assets/katex/katex.min.js"></script>
+<script src="assets/plclab.js"></script>
+<script src="assets/schema.js"></script>
+<script>
+(function(){
+'use strict';
+const K=SCH,TB=PLCLab.texBlock,tn=PLCLab.tn;
+const st={lesson:0,mode:'v',pct:50,bits:12,euMax:100,euUnit:'%',fault:'none'};
+const nf=(x,d=2)=>Number(x).toLocaleString('ro-RO',{minimumFractionDigits:0,maximumFractionDigits:d});
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+
+function data(){
+  const max=(1<<st.bits)-1;
+  let sig=st.mode==='v'?st.pct/10:4+16*st.pct/100,valid=true,alarm='NORMAL';
+  if(st.fault==='open'){sig=0;valid=false;alarm=st.mode==='ma'?'BUCLĂ DESCHISĂ':'0 V · AMBIGUU'}
+  if(st.fault==='low'){sig=st.mode==='ma'?3.5:-0.5;valid=false;alarm='SUBDOMENIU'}
+  if(st.fault==='high'){sig=st.mode==='ma'?21.5:10.5;valid=false;alarm='SUPRADOMENIU'}
+  const lo=st.mode==='v'?0:4,hi=st.mode==='v'?10:20;
+  const fr=(sig-lo)/(hi-lo);
+  const exact=fr*max,raw=clamp(Math.round(exact),0,max);
+  const eu=raw/max*st.euMax;
+  let s7=Math.round(fr*27648);
+  if(st.mode==='ma'&&sig<1.185)s7=-32768;else if(fr>1.1759)s7=32767;else s7=clamp(s7,-4864,32511);
+  return{max,sig,raw,exact,eu,valid,alarm,fr,lo,hi,lsb:(hi-lo)/max,euStep:st.euMax/max,err:(raw-exact)/max*(hi-lo),s7};
+}
+
+/* ---------- Circuit ---------- */
+function circuit(d){
+  const v=st.mode==='v',U=v?'V':'mA',ok=d.valid;
+  const sigCls=st.fault==='open'?'':'on';
+  let s='';
+  // senzor
+  s+=K.box(30,70,190,200,'',12)+K.t(48,96,'SENZOR','t-s')+K.t(48,116,v?'Activ · 3 fire':'Transmițător · 2 fire','t-b');
+  s+=`<rect x="52" y="134" width="146" height="62" rx="9" fill="var(--sunken)" stroke="var(--line2)"/><text class="t-mono t-acc" x="66" y="164" style="font-size:22px">${nf(d.sig)} ${U}</text><text class="t-s" x="66" y="185">${nf(st.pct,1)} % din proces</text>`;
+  s+=K.t(48,224,v?'L+ · M · OUT':'LOOP+ · LOOP−','t-s');
+  if(st.lesson===4){
+    const lvl=st.pct/100;
+    s+=`<rect x="250" y="250" width="110" height="100" rx="6" fill="none" stroke="var(--dev-line)" stroke-width="2"/><rect x="252" y="${348-96*lvl}" width="106" height="${96*lvl}" fill="#3b82f6" opacity=".55"/>`+K.t(305,240,`Rezervor · ${nf(st.pct*0.05,2)} m`,'t-s','middle');
+  }
+  // fire
+  if(v){
+    s+=K.t(240,40,'+24 V alimentare','t-sup')+K.w([[240,48],[120,48],[120,70]],'sup');
+    s+=K.w([[220,150],[560,150]],sigCls)+K.t(300,140,'UOUT → AI+','t-s');
+    s+=K.w([[220,200],[300,200],[300,226],[560,226]],'ret')+K.t(310,218,'M / AI− (MANA)','t-s');
+  }else{
+    s+=K.t(240,40,'+24 V buclă','t-sup')+K.w([[240,48],[120,48],[120,70]],'sup');
+    if(st.fault==='open'){s+=K.w([[220,170],[360,170]],'')+K.xmark(380,170)+K.w([[400,170],[560,170]],'')+K.pill(330,138,'BUCLĂ DESCHISĂ','bad')}
+    else s+=K.w([[220,170],[560,170]],'on')+K.t(300,160,'curent de buclă','t-s');
+    s+=K.w([[560,226],[300,226],[300,250],[60,250],[60,270]],st.fault==='open'?'':'ret')+K.t(310,218,'retur AI−','t-s');
+  }
+  // modul AI
+  const MX=560;
+  s+=K.box(MX,70,280,240,'mod',12)+K.t(MX+18,98,'MODUL AI · PLC','t-h')+K.t(MX+18,118,`ADC ${st.bits} biți · coduri 0…${d.max}`,'t-s');
+  s+=K.term(MX,v?150:170,ok?'on':'')+K.term(MX,226,'ret')+K.t(MX+10,v?140:160,'AI+','t-s')+K.t(MX+10,244,'AI−','t-s');
+  s+=`<rect x="${MX+60}" y="134" width="200" height="120" rx="9" fill="var(--sunken)" stroke="var(--line2)"/>`;
+  s+=K.t(MX+74,158,'RAW (cod)','t-s')+`<text class="t-mono t-acc" x="${MX+246}" y="158" text-anchor="end" style="font-size:15px">${d.raw}</text>`;
+  s+=K.t(MX+74,184,'Inginerească','t-s')+`<text class="t-mono" x="${MX+246}" y="184" text-anchor="end">${nf(d.eu,3)} ${st.euUnit}</text>`;
+  s+=K.t(MX+74,210,'Siemens','t-s')+`<text class="t-mono" x="${MX+246}" y="210" text-anchor="end">${d.s7}</text>`;
+  s+=`<text class="t-s ${ok?'t-on':'t-bad'}" x="${MX+74}" y="238" style="font-weight:700">${d.alarm}</text>`;
+  // bargraf
+  const n=20,fr=clamp(d.fr,0,1);
+  for(let i=0;i<n;i++)s+=`<rect x="${MX+18+i*12.4}" y="272" width="9" height="18" rx="2" fill="${i/n<fr?'var(--accent)':'var(--line2)'}"/>`;
+  return K.svg(860,v?330:(st.lesson===4?360:330),s,`Senzor ${v?'0–10 V':'4–20 mA'}: ${nf(d.sig)} ${U}, RAW ${d.raw}`);
+}
+
+/* ---------- Grafic de cuantizare (zoom pe trepte) ---------- */
+function quant(d){
+  const W=860,H=280,x0=70,x1=W-20,y0=24,y1=H-44;
+  const span=8; // coduri afișate
+  const c=clamp(Math.round(d.exact),0,d.max);
+  const cmin=clamp(c-span/2,0,Math.max(0,d.max-span)),cmax=Math.min(d.max,cmin+span);
+  const X=code=>x0+(code-cmin)/(cmax-cmin)*(x1-x0);
+  const Y=code=>y1-(code-cmin)/(cmax-cmin)*(y1-y0);
+  let s='';
+  for(let k=cmin;k<=cmax;k++){s+=`<line x1="${x0}" y1="${Y(k)}" x2="${x1}" y2="${Y(k)}" stroke="var(--grid)"/><text class="t-s" x="${x0-8}" y="${Y(k)+4}" text-anchor="end">${k}</text>`}
+  for(let k=cmin;k<=cmax;k++){const sx=d.lo+k*d.lsb;s+=`<line x1="${X(k)}" y1="${y0}" x2="${X(k)}" y2="${y1}" stroke="var(--grid)"/>`;if((k-cmin)%2===0)s+=`<text class="t-s" x="${X(k)}" y="${y1+18}" text-anchor="middle">${nf(sx,4)}</text>`}
+  // ideal
+  s+=`<line x1="${X(cmin)}" y1="${Y(cmin)}" x2="${X(cmax)}" y2="${Y(cmax)}" stroke="var(--faint)" stroke-width="1.5" stroke-dasharray="6 5"/>`;
+  // trepte
+  let p='';for(let k=cmin;k<=cmax;k++){const a=Math.max(cmin,k-.5),b=Math.min(cmax,k+.5);p+=(k===cmin?`M${X(a)} ${Y(k)}`:`V${Y(k)}`)+`H${X(b)}`}
+  s+=`<path d="${p}" fill="none" stroke="var(--accent)" stroke-width="2.5"/>`;
+  // punct curent
+  const ex=clamp(d.exact,cmin,cmax);
+  if(d.valid||st.fault==='none'){s+=`<line x1="${X(ex)}" y1="${y0}" x2="${X(ex)}" y2="${y1}" stroke="var(--warn)" stroke-width="2" stroke-dasharray="4 3"/><circle cx="${X(ex)}" cy="${Y(Math.round(ex))}" r="6" fill="var(--warn)"/>`}
+  s+=K.t(x0,14,'RAW','t-s')+K.t(x1,H-8,`intrare (${st.mode==='v'?'V':'mA'}) · ${span} trepte vizibile`,'t-s','end');
+  s+=`<text class="t-s" x="${x1}" y="14" text-anchor="end" style="font-weight:700">1 LSB = ${nf(d.lsb*1000,4)} ${st.mode==='v'?'mV':'µA'} · eroare acum: ${nf(d.err*1000,3)} ${st.mode==='v'?'mV':'µA'}</text>`;
+  return K.svg(W,H,s,'Zoom pe treptele de cuantizare în jurul valorii curente');
+}
+
+/* ---------- Lecții ---------- */
+const lessons=[
+  {nav:'Conversia A/D',sub:'Cuantizare și rezoluție',kicker:'Semnale analogice',title:'Din semnal analogic în număr digital',lead:'Ce face un convertor A/D, cum apare cuantizarea și ce înseamnă rezoluția.',tag:'ADC · LSB',
+   theory:['Convertorul A/D (ADC) eșantionează o tensiune și o transformă într-un număr întreg (RAW). RAW-ul nu este o unitate fizică: abia scalarea îl transformă în bar, °C sau metri.','Un ADC de N biți împarte domeniul în 2^N trepte. Lățimea unei trepte este 1 LSB; eroarea de cuantizare a unui convertor ideal rămâne între −½ și +½ LSB.'],
+   formula:'LSB = domeniu / (2^N − 1);   RAW = round( (x − xmin) / (xmax − xmin) · (2^N − 1) )',tex:[String.raw`\text{LSB} = \dfrac{\text{domeniu}}{2^N - 1}`,String.raw`\mathrm{RAW} = \operatorname{round}\!\left( \dfrac{x - x_{min}}{x_{max} - x_{min}} \cdot (2^N - 1) \right)`],
+   steps:['Mută procesul între 0 % și 100 % și urmărește RAW.','Schimbă rezoluția între 8, 10, 12 și 16 biți.','Privește graficul de zoom: treapta se îngustează la fiecare bit în plus.'],
+   q:'Pentru un ADC unipolar de 8 biți, câte coduri distincte există?',a:['8','256','1024'],ok:1,why:'8 biți dau 2⁸ = 256 coduri (0…255).'},
+  {nav:'Senzor 0–10 V',sub:'UOUT · AI+ · MANA',kicker:'Semnal în tensiune',title:'Senzor analogic 0–10 V',lead:'Urmărește alimentarea de 24 V, ieșirea UOUT, intrarea AI+ și referința MANA.',tag:'0–10 V',
+   theory:['În montajul didactic, senzorul activ are trei fire: +24 V, 0 V și ieșirea 0…10 V. Intrarea PLC măsoară diferența dintre AI+ și AI−/MANA.','Nu confunda alimentarea senzorului (24 V) cu semnalul măsurat (0…10 V). Semnalul în tensiune este sensibil la căderi pe cablu, deci se folosește pe distanțe scurte.'],
+   formula:'U = procent / 100 · 10 V',tex:[String.raw`U = \dfrac{\text{procent}}{100} \cdot 10\un{V}`],
+   steps:['Schimbă nivelul senzorului și urmărește tensiunea pe AI+.','Apasă 0 %, 50 %, 100 % și compară RAW.','Comută rezoluția și observă cum se schimbă treapta în mV.'],
+   q:'La 50 % din domeniul unui senzor liniar 0–10 V, ce tensiune obținem?',a:['2 V','5 V','12 V'],ok:1,why:'Jumătate din 10 V este 5 V.'},
+  {nav:'Transmițător 4–20 mA',sub:'Zero viu',kicker:'Buclă de curent',title:'Bucla analogică 4–20 mA',lead:'Zero viu: 4 mA înseamnă începutul domeniului, nu lipsa curentului.',tag:'4–20 mA',
+   theory:['Transmițătorul cu 2 fire codifică 0…100 % din mărime în 4…20 mA și se alimentează chiar din buclă. Curentul nu depinde de rezistența cablului, deci semnalul ajunge bine și pe sute de metri.','Un curent sub 4 mA indică subdomeniu sau defect: așa se detectează un fir rupt, ceea ce la 0–10 V nu este posibil.'],
+   formula:'I = 4 mA + procent / 100 · 16 mA',tex:[String.raw`I = 4\un{mA} + \dfrac{\text{procent}}{100} \cdot 16\un{mA}`],
+   steps:['Reglează nivelul și urmărește curentul din buclă.','Observă că 0 % corespunde lui 4 mA, nu lui 0 mA.','Introdu defectul „Buclă deschisă” și compară cu starea normală.'],
+   q:'În 4–20 mA, cât reprezintă 12 mA din domeniu?',a:['25 %','50 %','75 %'],ok:1,why:'(12 − 4) / (20 − 4) = 0,5 = 50 %.'},
+  {nav:'Scalare presiune',sub:'0–16 bar · 4–20 mA',kicker:'Unități inginerești',title:'Scalarea unui senzor de presiune',lead:'Un traductor 0–16 bar transmite presiunea prin 4–20 mA.',tag:'0–16 bar',
+   theory:['Scalarea liniară transformă RAW-ul sau curentul în unități inginerești. Formula generală: EU = EUmin + (x − xmin) · (EUmax − EUmin) / (xmax − xmin).','În TIA Portal se folosesc instrucțiunile NORM_X (normează la 0…1) și SCALE_X (înmulțește la domeniul fizic).'],
+   formula:'p = (I − 4 mA) / 16 mA · 16 bar',tex:[String.raw`p = \dfrac{I - 4\un{mA}}{16\un{mA}} \cdot 16\un{bar}`],
+   steps:['Modifică presiunea simulată și urmărește curentul.','Verifică: 4 mA → 0 bar; 12 mA → 8 bar; 20 mA → 16 bar.','Introdu o întrerupere de buclă: de ce nu mai este validă citirea?'],
+   q:'Un transmițător 0–16 bar trimite 16 mA. Care este presiunea?',a:['8 bar','12 bar','16 bar'],ok:1,why:'(16 − 4) / 16 · 16 bar = 12 bar.'},
+  {nav:'Scalare nivel',sub:'0–10 V → 0–5 m',kicker:'Unități inginerești',title:'Scalarea nivelului unui rezervor',lead:'Un senzor 0–10 V indică nivelul 0–5 m al unui rezervor.',tag:'0–5 m',
+   theory:['Pentru un nivel liniar 0…5 m transmis ca 0…10 V, fiecare volt corespunde la 0,5 m.','Rezoluția convertorului fixează cel mai mic pas de nivel pe care îl poate vedea programul: la 12 biți, 5 m / 4095 ≈ 1,2 mm.'],
+   formula:'h = U / 10 V · 5 m',tex:[String.raw`h = \dfrac{U}{10\un{V}} \cdot 5\un{m}`],
+   steps:['Schimbă nivelul rezervorului din glisor.','Verifică: 2 V → 1 m și 8 V → 4 m.','Comută la 8 biți și calculează pasul de nivel (5 m / 255).'],
+   q:'Pentru 0–10 V → 0–5 m, cât reprezintă 6 V?',a:['2 m','3 m','4 m'],ok:1,why:'6 / 10 · 5 m = 3 m.'},
+  {nav:'Defecte analogice',sub:'Fir rupt · domeniu',kicker:'Diagnostic',title:'Diagnostic: fire întrerupte și semnale invalide',lead:'Compară 0–10 V și 4–20 mA la întrerupere, subdomeniu și supradomeniu.',tag:'Diagnostic',
+   theory:['Semnalul 4–20 mA are zero viu: sub aproximativ 3,6 mA (pragul exact depinde de aparat) se poate declara defect. La 0–10 V, o citire de 0 V poate fi un zero real sau un fir rupt.','Modulele Siemens raportează zonele din afara domeniului: supradomeniu, depășire (32767) și, la 4–20 mA, sub limită (−32768) pentru fir rupt.'],
+   steps:['Comută între cele două tipuri de semnal.','Introdu pe rând buclă deschisă, subdomeniu și supradomeniu.','Compară valoarea Siemens și starea raportată de modul.'],
+   q:'De ce 0 V pe o intrare 0–10 V nu dovedește singur un defect?',a:['Poate reprezenta 0 % valid','Este întotdeauna peste 100 %','Nu poate apărea'],ok:0,why:'0 V poate fi zero fizic sau cablu rupt; e nevoie de diagnostic suplimentar.'},
+  {nav:'Exercițiu integrat',sub:'Lanțul complet',kicker:'Atelier',title:'Atelier: alege domeniul și calculează',lead:'Configurează un senzor și verifică întregul lanț de conversie din PLC.',tag:'Senzor → RAW → EU',
+   theory:['Lanțul de măsurare: mărime fizică → senzor → 0–10 V sau 4–20 mA → canal analogic → RAW → scalare → valoare inginerească.','Verifică de fiecare dată unitățile și domeniul: o eroare de configurare a canalului (tensiune în loc de curent) dă valori plauzibile, dar greșite.'],
+   formula:'procent 4–20 mA = (I − 4) / 16 · 100',tex:[String.raw`\text{procent} = \dfrac{I - 4}{16} \cdot 100`],
+   steps:['Alege tipul semnalului și domeniul fizic.','Mută valoarea procesului și verifică formula de mai jos cu RAW-ul.','Introdu un defect și observă cum se schimbă diagnosticul.'],
+   q:'Care expresie este corectă pentru procentul unui semnal 4–20 mA?',a:['I / 20 · 100','(I − 4) / 16 · 100','(I − 10) / 10 · 100'],ok:1,why:'Se scade offsetul de 4 mA, apoi se împarte la intervalul de 16 mA.'}
+];
+
+/* ===================== EXTENSIE: scalare inginerească ===================== */
+function axes(W,H,P,xt,yt,xl,yl){
+  let s='';
+  yt.forEach(([v,y,l])=>{s+=`<line x1="${P.l}" y1="${y}" x2="${W-P.r}" y2="${y}" stroke="var(--grid)"/><text class="t-s" x="${P.l-8}" y="${y+4}" text-anchor="end">${l}</text>`});
+  xt.forEach(([v,x,l])=>{s+=`<line x1="${x}" y1="${P.t}" x2="${x}" y2="${H-P.b}" stroke="var(--grid)"/><text class="t-s" x="${x}" y="${H-P.b+18}" text-anchor="middle">${l}</text>`});
+  s+=`<line x1="${P.l}" y1="${H-P.b}" x2="${W-P.r}" y2="${H-P.b}" stroke="var(--line2)" stroke-width="1.5"/><line x1="${P.l}" y1="${P.t}" x2="${P.l}" y2="${H-P.b}" stroke="var(--line2)" stroke-width="1.5"/>`;
+  if(xl)s+=`<text class="t-s" x="${W-P.r}" y="${H-6}" text-anchor="end" style="font-weight:700">${xl}</text>`;
+  if(yl)s+=`<text class="t-s" x="${P.l}" y="${P.t-8}" style="font-weight:700">${yl}</text>`;
+  return s;
+}
+
+const RES=[['8','8 biți',255],['12','12 biți',4095],['16','16 biți',65535],['S7','Siemens',27648]];
+const FULL=Object.fromEntries(RES.map(r=>[r[0],r[2]]));
+const HMAX=500*100/(1000*9.81);
+const es={ex:'gen',ev:50,dir:'e2c',res:'12',cnt:2048,sens:0.25,mod:0.2,qk:'lin',qcut:2,rho:1000,rtd:'B',glo:0,ghi:100,gunit:'%',gsig:'ma',cmp:50};
+const EX={
+  gen:{name:'Mărime generică',tag:'TAG',unit:()=>es.gunit,lo:()=>es.glo,hi:()=>es.ghi,val:50,d:3,sens:'fs',s0:0.25,dev:'Traductor',sig:()=>es.gsig},
+  p:{name:'Presiune pe refulare pompă',tag:'PT-101',unit:()=>'bar',lo:()=>0,hi:()=>25,val:6.3,d:4,sens:'fs',s0:0.25,dev:'Traductor de presiune'},
+  q:{name:'Debit pe conductă',tag:'FT-201',unit:()=>'m³/h',lo:()=>0,hi:()=>120,val:45,d:3,sens:()=>es.qk==='lin'?'rd':'dp',s0:0.5,dev:()=>es.qk==='lin'?'Debitmetru electromagnetic':'Debitmetru diafragmă + ΔP'},
+  t:{name:'Temperatură agent termic',tag:'TT-301',unit:()=>'°C',lo:()=>-50,hi:()=>150,val:23.5,d:3,sens:'rtd',s0:0.1,dev:'PT100 + transmițător'},
+  h:{name:'Nivel rezervor (hidrostatic)',tag:'LT-401',unit:()=>'m',lo:()=>0,hi:()=>HMAX,val:3.2,d:4,sens:'fs',s0:0.2,dev:'Traductor 0–500 mbar'},
+  v:{name:'Robinet de reglare (ieșire)',tag:'FCV-501',unit:()=>'%',lo:()=>0,hi:()=>100,val:37.5,d:3,sens:'fs',s0:0.5,dev:'Poziționer robinet',out:true}
+};
+const V=f=>typeof f==='function'?f():f;
+const exCur=()=>EX[es.ex];
+function fromX(x){const E=exCur(),lo=V(E.lo),hi=V(E.hi);if(es.ex==='q'&&es.qk==='sqrt')return hi*Math.sqrt(Math.max(0,x));return lo+x*(hi-lo)}
+function toX(e){const E=exCur(),lo=V(E.lo),hi=V(E.hi);if(es.ex==='q'&&es.qk==='sqrt')return Math.pow(e/hi,2);return (e-lo)/(hi-lo)}
+function sigOf(x){return V(exCur().sig)==='v'?{v:10*x,u:'V',t:'0–10 V'}:{v:4+16*x,u:'mA',t:'4–20 mA'}}
+function deriv(x){const h=1e-4,a=Math.max(0,x-h),b=Math.min(1,x+h);return (fromX(b)-fromX(a))/(b-a)}
+function lsbAt(x,full){const c=Math.round(clamp(x,0,1)*full),c2=c<full?c+1:c-1;return Math.abs(fromX(c2/full)-fromX(c/full))}
+function ecomp(){
+  const E=exCur(),lo=V(E.lo),hi=V(E.hi),span=hi-lo,full=FULL[es.res];
+  let x,real=null,cnt;
+  if(es.dir==='e2c'){
+    real=es.ev;
+    x=es.ex==='h'?(es.rho*9.81*es.ev/100)/500:toX(es.ev);
+    x=clamp(x,0,1);cnt=Math.round(x*full);
+  }else{cnt=clamp(Math.round(es.cnt),0,full);x=cnt/full}
+  const xc=cnt/full;let ind=fromX(xc),cut=false;
+  if(es.ex==='q'&&es.qk==='sqrt'&&ind<es.qcut/100*hi){cut=true}
+  const ideal=es.dir==='e2c'?(es.ex==='h'?fromX(x):es.ev):fromX(x);
+  const rows=RES.map(([k,l,n])=>{const c=Math.round(x*n),b=fromX(c/n);return{k,l,n,c,b,err:b-ideal,lsb:lsbAt(x,n)}});
+  const e=ind,ae=Math.abs(e);
+  let sens,sensTxt;const st_=V(E.sens);
+  if(st_==='fs'){sens=es.sens/100*span;sensTxt=`${nf(es.sens,2)} % din domeniu · ${nf(es.sens,2)} % · ${nf(span,3)}`}
+  else if(st_==='rd'){sens=es.sens/100*ae;sensTxt=`${nf(es.sens,2)} % din valoarea citită · ${nf(es.sens,2)} % · ${nf(ae,3)}`}
+  else if(st_==='dp'){sens=Math.min(es.sens/100*deriv(Math.max(xc,1e-3)),hi);sensTxt=`${nf(es.sens,2)} % din domeniul ΔP, amplificat de radical`}
+  else {const tol=es.rtd==='A'?0.15+0.002*ae:0.3+0.005*ae;sens=tol+es.sens/100*span;sensTxt=`PT100 clasa ${es.rtd}: ±${nf(tol,3)} °C + transmițător ${nf(es.sens,2)} % · ${nf(span,0)} °C`}
+  const mod=Math.min(es.mod/100*deriv(Math.max(xc,1e-3)),hi),qz=rows.find(r=>r.k===es.res).lsb/2;
+  const worst=sens+mod+qz,rss=Math.sqrt(sens*sens+mod*mod+qz*qz);
+  const dens=es.ex==='h'&&es.dir==='e2c'?fromX(x)-es.ev:0;
+  return{E,lo,hi,span,full,x,xc,cnt,ind,ideal,real,rows,sens,sensTxt,mod,qz,worst,rss,dens,cut,sig:sigOf(xc),U:V(E.unit)};
+}
+/* lanțul de măsură */
+function chainSvg(r){
+  const out=!!r.E.out,U=r.U,d=r.E.d;
+  const B=(x,w,h1,l1,l2,cls)=>`<rect x="${x}" y="36" width="${w}" height="92" rx="11" class="box ${cls||''}"/><text class="t-s" x="${x+w/2}" y="58" text-anchor="middle" style="font-weight:700;letter-spacing:.05em">${h1}</text><text class="t-mono" x="${x+w/2}" y="88" text-anchor="middle" style="font-size:17px">${l1}</text><text class="t-s" x="${x+w/2}" y="112" text-anchor="middle">${l2}</text>`;
+  const arr=(x1,x2,l)=>`<line x1="${x1}" y1="82" x2="${x2-8}" y2="82" stroke="var(--accent)" stroke-width="2.5"/><polygon points="${out?`${x1-2},82 ${x1+8},76 ${x1+8},88`:`${x2},82 ${x2-10},76 ${x2-10},88`}" fill="var(--accent)"/>`;
+  
+  let s='';
+  const procVal=es.ex==='h'&&es.dir==='e2c'?`${nf(es.ev,3)} m`:`${nf(es.dir==='e2c'?es.ev:r.ind,d>3?3:d)} ${U}`;
+  s+=B(8,150,out?'ELEMENT FINAL':'PROCES',procVal,out?'deschidere robinet':r.E.name.split(' ')[0],'');
+  s+=arr(158,196,out?'':'mărime fizică');
+  s+=B(196,170,out?'POZIȚIONER':'TRADUCTOR',`${nf(r.sig.v,3)} ${r.sig.u}`,V(r.E.dev).length>22?V(r.E.dev).slice(0,22)+'…':V(r.E.dev),'on');
+  s+=arr(366,404,r.sig.t);
+  s+=B(404,160,out?'MODUL AQ':'MODUL AI',`${r.cnt}`,`counts · ${es.res==='S7'?'0…27648':es.res+' biți'}`,'');
+  s+=arr(564,602,out?'counts':'counts');
+  s+=B(602,150,'PLC · SCALE',`${nf(r.ind,Math.min(d,3))} ${U}`,out?'referință din program':'valoare inginerească','');
+  return K.svg(760,140,s,'Lanțul de măsură: proces, traductor, modul, PLC');
+}
+/* caracteristica de transfer */
+function transferSvg(r){
+  const W=760,H=270,P={l:64,r:76,t:26,b:40},lo=r.lo,hi=r.hi;
+  const X=e=>P.l+(e-lo)/(hi-lo)*(W-P.l-P.r),Y=x=>H-P.b-x*(H-P.t-P.b);
+  const isV=r.sig.u==='V';
+  const yt=[0,.25,.5,.75,1].map(x=>[x,Y(x),isV?nf(10*x,1)+' V':nf(4+16*x,0)+' mA']);
+  const xt=[0,.25,.5,.75,1].map(k=>{const e=lo+k*(hi-lo);return[e,X(e),nf(e,2)]});
+  let s=axes(W,H,P,xt,yt,r.U,'semnal');
+  [0,.25,.5,.75,1].forEach(x=>s+=`<text class="t-s" x="${W-P.r+8}" y="${Y(x)+4}">${nf(Math.round(x*r.full),0)}</text>`);
+  s+=`<text class="t-s" x="${W-P.r+8}" y="${P.t-8}" style="font-weight:700">counts</text>`;
+  let d='';for(let i=0;i<=200;i++){const e=lo+i/200*(hi-lo);d+=(i?'L':'M')+X(e)+' '+Y(clamp(toX(e),0,1))}
+  s+=`<path d="${d}" fill="none" stroke="var(--accent)" stroke-width="3"/>`;
+  const e=r.ind,y=Y(r.xc),x=X(clamp(e,lo,hi));
+  s+=`<path d="M${x} ${H-P.b}V${y}H${W-P.r}" fill="none" stroke="var(--warn)" stroke-width="2" stroke-dasharray="5 4"/><path d="M${P.l} ${y}H${x}" stroke="var(--warn)" stroke-width="2" stroke-dasharray="5 4"/><circle cx="${x}" cy="${y}" r="7" fill="var(--warn)"/>`;
+  s+=`<rect x="${Math.min(x+10,W-P.r-200)}" y="${Math.max(P.t,y-44)}" width="190" height="34" rx="8" fill="var(--panel)" stroke="var(--line)"/><text class="t-mono" x="${Math.min(x+20,W-P.r-190)}" y="${Math.max(P.t,y-44)+22}" style="font-size:13px">${nf(e,3)} ${r.U} · ${r.cnt}</text>`;
+  if(es.ex==='q'&&es.qk==='sqrt'){const xc=X(es.qcut/100*hi);s+=`<rect x="${P.l}" y="${P.t}" width="${xc-P.l}" height="${H-P.t-P.b}" fill="var(--bad)" opacity=".08"/><text class="t-s t-bad" x="${P.l+6}" y="${P.t+14}">tăiere debit mic</text>`}
+  return K.svg(W,H,s,'Caracteristica de transfer: mărime inginerească, semnal, counts');
+}
+/* trepte comparate */
+function stairSvg(r){
+  const W=760,H=230,P={l:74,r:20,t:26,b:40};
+  const x0=clamp(r.xc,0,1),hw=1.2/255,xa=clamp(x0-hw,0,1-2*hw),xb=xa+2*hw;
+  const ea=fromX(xa),eb=fromX(xb),pad=(eb-ea)*0.08,ya=Math.min(ea,eb)-pad,yb=Math.max(ea,eb)+pad;
+  const X=x=>P.l+(x-xa)/(xb-xa)*(W-P.l-P.r),Y=e=>H-P.b-(e-ya)/(yb-ya)*(H-P.t-P.b);
+  const xt=[0,.25,.5,.75,1].map(k=>{const x=xa+k*(xb-xa);return[x,X(x),nf(fromX(x),3)]});
+  const yt=[0,.5,1].map(k=>{const e=ya+k*(yb-ya);return[e,Y(e),nf(e,3)]});
+  let s=axes(W,H,P,xt,yt,'valoare reală ['+r.U+']','valoare citită');
+  let id='';for(let i=0;i<=120;i++){const x=xa+i/120*(xb-xa);id+=(i?'L':'M')+X(x)+' '+Y(fromX(x))}s+=`<path d="${id}" stroke="var(--faint)" stroke-width="1.5" stroke-dasharray="6 5" fill="none"/>`;
+  [['8',255,'var(--bad)',3],['12',4095,'var(--warn)',2.4],['16',65535,'var(--on)',2]].forEach(([k,n,c,w])=>{
+    let d='';const k0=Math.floor(xa*n-0.5),k1=Math.ceil(xb*n+0.5);
+    for(let q=k0;q<=k1;q++){const a=Math.max(xa,(q-.5)/n),b=Math.min(xb,(q+.5)/n);if(b<=a)continue;const y=Y(fromX(clamp(q/n,0,1)));d+=(d?`L${X(a)} ${y}`:`M${X(a)} ${y}`)+`L${X(b)} ${y}`}
+    s+=`<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}"/>`;
+  });
+  s+=`<line x1="${X(x0)}" y1="${P.t}" x2="${X(x0)}" y2="${H-P.b}" stroke="var(--accent)" stroke-dasharray="3 3"/>`;
+  [['var(--bad)','8 biți'],['var(--warn)','12 biți'],['var(--on)','16 biți']].forEach(([c,l],i)=>s+=`<rect x="${W-P.r-300+i*100}" y="10" width="18" height="4" fill="${c}"/><text class="t-s" x="${W-P.r-276+i*100}" y="16">${l}</text>`);
+  return K.svg(W,H,s,'Treptele de cuantizare la 8, 12 și 16 biți în jurul punctului de lucru');
+}
+function eCalc(r){
+  const U=PLCLab.tu(r.U),lo=r.lo,hi=r.hi,n=r.full,d=r.E.d,sq=es.ex==='q'&&es.qk==='sqrt',S=r.sig;
+  const mn=v=>v<0?`+ ${tn(-v,2)}`:`- ${tn(v,2)}`;
+  const sigL=S.u==='V'?String.raw`U = 10\un{V} \cdot x = \hl{${tn(S.v,4)}\un{V}}`:String.raw`I = 4 + 16 \cdot x = \hl{${tn(S.v,4)}\un{mA}}`;
+  const nmL=es.res==='S7'?String.raw`\text{counts}_{max} = 27648 \quad \text{(domeniul nominal Siemens)}`:String.raw`\text{counts}_{max} = 2^{${es.res}} - 1 = ${tn(n,0)}`;
+  const eq=String.raw`e_q = ${tn(r.ind-r.ideal,d+1)}${U}`;
+  if(es.dir==='e2c'){
+    const e=es.ev;
+    const xl=sq?String.raw`x = \left( \dfrac{Q}{Q_{max}} \right)^{2} = \left( \dfrac{${tn(e,3)}}{${tn(hi,0)}} \right)^{2} = \hl{${tn(r.x,6)}}`
+      :es.ex==='h'?String.raw`p = \dfrac{\rho\, g\, h}{100} = \dfrac{${es.rho} \cdot 9{,}81 \cdot ${tn(e,3)}}{100} = ${tn(es.rho*9.81*e/100,2)}\un{mbar}, \qquad x = \dfrac{p}{500\un{mbar}} = \hl{${tn(r.x,6)}}`
+      :String.raw`x = \dfrac{\mathrm{EU} - \mathrm{EU}_{min}}{\mathrm{EU}_{max} - \mathrm{EU}_{min}} = \dfrac{${tn(e,3)} ${mn(lo)}}{${tn(hi,3)} ${mn(lo)}} = \hl{${tn(r.x,6)}}`;
+    const ver=sq?String.raw`\text{verificare: } Q = Q_{max} \sqrt{\dfrac{${r.cnt}}{${tn(n,0)}}} = \hl{${tn(r.ind,d)}${U}}, \qquad ${eq}`
+      :String.raw`\text{verificare: } \mathrm{EU} = ${tn(lo,2)} + \dfrac{${r.cnt}}{${tn(n,0)}} \cdot ${tn(hi-lo,3)} = \hl{${tn(r.ind,d)}${U}}, \qquad ${eq}`;
+    return TB([xl,sigL,nmL,String.raw`\text{counts} = \operatorname{round}(x \cdot \text{counts}_{max}) = \operatorname{round}(${tn(r.x*n,3)}) = \hl{${r.cnt}}`,ver]);
+  }
+  const lsb=r.rows.find(x=>x.k===es.res).lsb;
+  return TB([nmL,String.raw`x = \dfrac{\text{counts}}{\text{counts}_{max}} = \dfrac{${r.cnt}}{${tn(n,0)}} = \hl{${tn(r.xc,6)}}`,sigL,
+    sq?String.raw`Q = Q_{max} \sqrt{x} = ${tn(hi,0)} \cdot \sqrt{${tn(r.xc,6)}} = \hl{${tn(r.ind,d)}${U}}`:String.raw`\mathrm{EU} = \mathrm{EU}_{min} + x \cdot (\mathrm{EU}_{max} - \mathrm{EU}_{min}) = ${tn(lo,2)} + ${tn(r.xc,6)} \cdot ${tn(hi-lo,3)} = \hl{${tn(r.ind,d)}${U}}`,
+    r.cut?String.raw`Q < ${es.qcut}\,\% \cdot Q_{max} \;\Rightarrow\; \text{programul afișează } \hl{0}`:'',
+    String.raw`1\ \text{count} = ${tn(lsb,d+1)}${U} \quad \text{în acest punct}`]);
+}
+function eTable(r){
+  const d=r.E.d;
+  return `<table class="tbl" style="font-size:13px"><thead><tr><th>Rezoluție</th><th>Counts</th><th>Valoare recalculată</th><th>Eroare cuantizare</th><th>1 LSB</th><th>½ LSB / domeniu</th></tr></thead><tbody>${r.rows.map(x=>`<tr style="${x.k===es.res?'background:var(--accent-soft);font-weight:700':''}"><td>${x.l} <small style="color:var(--muted)">0…${x.n}</small></td><td class="mono">${x.c}</td><td class="mono">${nf(x.b,d)} ${r.U}</td><td class="mono" style="color:${Math.abs(x.err)>x.lsb*0.25?'var(--warn)':'inherit'}">${x.err>=0?'+':''}${nf(x.err,d+1)}</td><td class="mono">${nf(x.lsb,d+1)}</td><td class="mono">±${nf(x.lsb/2/r.span*100,4)} %</td></tr>`).join('')}</tbody></table>`;
+}
+function eBudget(r){
+  const U=r.U,d=Math.min(r.E.d,4),mx=Math.max(r.worst,Math.abs(r.dens))||1;
+  const bar=(l,v,c,sub)=>`<div style="display:grid;grid-template-columns:210px 1fr 120px;gap:10px;align-items:center;margin:6px 0"><span style="font-size:13px;font-weight:650">${l}${sub?`<br><small style="color:var(--muted);font-weight:500">${sub}</small>`:''}</span><div style="background:var(--sunken);border-radius:6px;height:14px;overflow:hidden"><div style="width:${Math.max(1,Math.abs(v)/mx*100)}%;height:100%;background:${c};border-radius:6px"></div></div><b class="mono" style="font-size:13px;text-align:right">±${nf(Math.abs(v),d)} ${U}</b></div>`;
+  let h=bar('Senzor / traductor',r.sens,'var(--off)',r.sensTxt)+bar('Modul analogic',r.mod,'var(--accent)',`${nf(es.mod,2)} % din domeniul semnalului`)+bar('Cuantizare ADC',r.qz,'var(--warn)',`½ LSB la ${es.res==='S7'?'Siemens':es.res+' biți'}`);
+  h+=`<div style="border-top:1px solid var(--line);margin-top:8px;padding-top:6px"></div>`+bar('Cel mai defavorabil',r.worst,'var(--bad)','suma aritmetică')+bar('Probabil (RSS)',r.rss,'var(--on)','√(a² + b² + c²)');
+  if(r.dens)h+=bar('Densitate greșită',r.dens,'var(--bad)',`sistematic: ρ real ${es.rho} kg/m³, configurat 1000`);
+  const rel=r.ind?r.rss/Math.abs(r.ind)*100:0;
+  h+=`<p class="cap" style="margin-top:8px">Rezultat: <b>${nf(r.ind,d)} ± ${nf(r.rss,d)} ${U}</b> (RSS) · ${nf(r.rss/r.span*100,3)} % din domeniu${r.ind?` · ${nf(rel,2)} % din valoarea citită`:''}. ${r.qz<r.sens/10?'Cuantizarea este neglijabilă față de senzor.':r.qz>r.sens?'<b style="color:var(--bad)">Cuantizarea domină: rezoluția este prea mică pentru acest senzor.</b>':'Cuantizarea contează: comparabilă cu precizia senzorului.'}</p>`;
+  return h;
+}
+function eCode(r){
+  const E=r.E,lo=r.lo,hi=r.hi,tg=E.tag.replace('-','_'),sq=es.ex==='q'&&es.qk==='sqrt';
+  const f=v=>Number(v).toFixed(v%1?3:1);
+  if(E.out)return `// ${E.tag}: referință % → counts pentru modulul AQ (4–20 mA)\n#x := NORM_X(MIN := ${f(lo)}, VALUE := #${tg}_SP, MAX := ${f(hi)});\n%QW80 := SCALE_X(MIN := 0, VALUE := #x, MAX := 27648);\n// invers, pentru verificare: %QW80 → %\n#${tg}_Chk := SCALE_X(MIN := ${f(lo)}, VALUE := NORM_X(MIN := 0, VALUE := %QW80, MAX := 27648), MAX := ${f(hi)});`;
+  return `// ${E.tag}: counts de la modulul AI → ${r.U}\n#x := NORM_X(MIN := 0, VALUE := %IW64, MAX := 27648);\n${sq?`#${tg} := ${f(hi)} * SQRT(MAX(IN1 := #x, IN2 := 0.0));\nIF #${tg} < ${f(es.qcut/100*hi)} THEN #${tg} := 0.0; END_IF; // tăiere debit mic`:es.ex==='h'?`#${tg} := SCALE_X(MIN := 0.0, VALUE := #x, MAX := 500.0) * 100.0 / (#Rho * 9.81); // mbar → m`:`#${tg} := SCALE_X(MIN := ${f(lo)}, VALUE := #x, MAX := ${f(hi)});`}\n// invers (de ex. pentru simulare sau test): ${r.U} → counts\n#raw := SCALE_X(MIN := 0, VALUE := NORM_X(MIN := ${f(lo)}, VALUE := #val, MAX := ${f(hi)}), MAX := 27648);`;
+}
+/* comparația finală */
+function cmpData(){
+  const save={ex:es.ex,qk:es.qk},list=[['p','lin','Presiune 0–25 bar',0.25,'fs'],['q','lin','Debit EM 0–120 m³/h',0.5,'rd'],['q','sqrt','Debit ΔP 0–120 m³/h',1,'dp'],['t','lin','Temperatură −50…150 °C',0.1,'rtd'],['h','lin','Nivel 0–5,1 m',0.2,'fs'],['v','lin','Robinet 0–100 %',0.5,'fs']];
+  const out=list.map(([k,qk,l,s0,typ])=>{es.ex=k;es.qk=qk;const E=EX[k],lo=V(E.lo),hi=V(E.hi),span=hi-lo,e=lo+es.cmp/100*span,x=clamp(toX(e),0,1);
+    let sens=typ==='fs'?s0/100*span:typ==='rd'?s0/100*Math.abs(e):typ==='dp'?s0/100*deriv(Math.max(x,1e-3)):0.3+0.005*Math.abs(e)+s0/100*span;
+    return{l,U:V(E.unit),e,sens,span,q:RES.map(([kk,ll,n])=>lsbAt(x,n)/2)}});
+  es.ex=save.ex;es.qk=save.qk;return out;
+}
+function cmpSvg(D){
+  const W=760,rh=56,H=D.length*rh+60,P={l:190,r:20};
+  const lx=v=>P.l+(Math.log10(clamp(v,1e-4,100))+4)/6*(W-P.l-P.r);
+  let s='';
+  [1e-4,1e-3,1e-2,1e-1,1,10,100].forEach(v=>s+=`<line x1="${lx(v)}" y1="20" x2="${lx(v)}" y2="${H-30}" stroke="var(--grid)"/><text class="t-s" x="${lx(v)}" y="${H-12}" text-anchor="middle">${v>=1?v:v.toString().replace('.',',')} %</text>`);
+  const cols=['var(--bad)','var(--warn)','var(--on)','var(--accent)'];
+  D.forEach((d,i)=>{const y=26+i*rh;s+=`<text class="t-b" x="10" y="${y+18}">${d.l}</text>`;
+    const sp=d.sens/d.span*100;s+=`<rect x="${P.l}" y="${y}" width="${lx(sp)-P.l}" height="12" rx="3" fill="var(--off)" opacity=".85"/>`;
+    d.q.forEach((q,j)=>{const v=q/d.span*100;s+=`<circle cx="${lx(v)}" cy="${y+28}" r="6" fill="${cols[j]}"/>`});
+    s+=`<line x1="${P.l}" y1="${y+28}" x2="${W-P.r}" y2="${y+28}" stroke="var(--line)" stroke-dasharray="2 4"/>`});
+  [['var(--off)','senzor (bară)'],[cols[0],'½ LSB 8 biți'],[cols[1],'12 biți'],[cols[2],'16 biți'],[cols[3],'Siemens']].forEach(([c,l],i)=>s+=`<circle cx="${P.l+8+i*112}" cy="8" r="5" fill="${c}"/><text class="t-s" x="${P.l+18+i*112}" y="12">${l}</text>`);
+  return K.svg(W,H,s,'Eroarea senzorului comparată cu eroarea de cuantizare, în procente din domeniu, scară logaritmică');
+}
+const ELESSONS=[
+  {key:'gen',nav:'Scalare directă și inversă',sub:'EU ⇄ counts',kicker:'Metodă de inginerie',title:'Scalarea în ambele sensuri: inginerie ⇄ counts',lead:'O singură formulă liniară, folosită în două sensuri: de la counts la unități inginerești (intrări) și de la unități inginerești la counts (ieșiri, teste, simulare).',tag:'x = (EU − EUmin) / (EUmax − EUmin)',
+   theory:['Orice scalare liniară trece printr-o mărime normată x între 0 și 1. Intrare: x = counts / counts_max, apoi EU = EUmin + x · (EUmax − EUmin). Ieșire sau calcul invers: x = (EU − EUmin) / (EUmax − EUmin), apoi counts = round(x · counts_max).','counts_max depinde de modul. Un ADC ideal de N biți dă 2^N − 1 (255, 4095, 65535). Modulele Siemens raportează întotdeauna domeniul nominal 0…27648, indiferent de rezoluția reală; la un modul cu rezoluție mai mică, biții nesemnificativi sunt 0, deci valoarea crește în pași mai mari de 1.','Exemplu: domeniu 0–100 %, 4–20 mA, valoare 50 % → x = 0,5 → I = 12 mA → 2048 counts la 12 biți (round(2047,5)), 13824 la Siemens. Invers, 2048 counts la 12 biți → 2048 / 4095 · 100 = 50,012 %: eroarea de 0,012 % este cuantizarea.'],
+   formula:'intrare: EU = EUmin + counts / counts_max · (EUmax − EUmin)   ·   ieșire: counts = round( (EU − EUmin) / (EUmax − EUmin) · counts_max )',tex:[String.raw`\text{intrare:}\quad \mathrm{EU} = \mathrm{EU}_{min} + \dfrac{\text{counts}}{\text{counts}_{max}} \cdot (\mathrm{EU}_{max} - \mathrm{EU}_{min})`,String.raw`\text{ieșire:}\quad \text{counts} = \operatorname{round}\!\left( \dfrac{\mathrm{EU} - \mathrm{EU}_{min}}{\mathrm{EU}_{max} - \mathrm{EU}_{min}} \cdot \text{counts}_{max} \right)`],
+   steps:['Lasă direcția „inginerie → counts” și mută valoarea: urmărește x, curentul și counts.','Comută pe „counts → inginerie”, introdu 2048 la 12 biți și verifică rezultatul.','Schimbă domeniul (de exemplu −20…80) și observă cum offsetul EUmin intră în formulă.'],
+   q:'Un modul Siemens citește 20 736 counts pe un canal 4–20 mA scalat 0–200 °C. Ce temperatură este?',a:['120 °C','150 °C','160 °C'],ok:1,why:'x = 20736 / 27648 = 0,75; T = 0 + 0,75 · 200 = 150 °C.'},
+  {key:'p',nav:'Ex. 1 · Presiune',sub:'0–25 bar · 4–20 mA',kicker:'Exemplu rezolvat',title:'Exemplul 1: presiunea pe refularea unei pompe',lead:'Traductor PT-101, 0–25 bar, 4–20 mA, precizie 0,25 % din domeniu. Calculăm counts la 6,3 bar pe 8, 12 și 16 biți și bilanțul erorilor.',tag:'PT-101 · 0–25 bar',
+   theory:['Direct: x = 6,3 / 25 = 0,252 → I = 4 + 16 · 0,252 = 8,032 mA. Counts: 8 biți → round(64,26) = 64; 12 biți → round(1031,9) = 1032; 16 biți → 16515; Siemens → 6967.','Invers: 64 counts la 8 biți dau 64 / 255 · 25 = 6,2745 bar (eroare −0,025 bar). Un LSB înseamnă 25 / 255 = 0,098 bar la 8 biți, 0,0061 bar la 12 biți și 0,00038 bar la 16 biți.','Bilanț: senzorul greșește cu ±0,25 % · 25 = ±0,0625 bar. La 8 biți, ½ LSB = ±0,049 bar, deci cuantizarea este comparabilă cu senzorul. La 12 biți (±0,003 bar) devine neglijabilă. Erorile independente se combină statistic: RSS = √(a² + b² + c²).'],
+   formula:'p = 25 · counts / counts_max      counts = round(p / 25 · counts_max)',tex:[String.raw`p = 25 \cdot \dfrac{\text{counts}}{\text{counts}_{max}}\un{bar}`,String.raw`\text{counts} = \operatorname{round}\!\left( \dfrac{p}{25} \cdot \text{counts}_{max} \right)`],
+   steps:['Verifică valorile din tabel pentru 6,3 bar.','Comută pe 8 biți și citește bilanțul: cât din eroare vine din cuantizare?','Treci pe „counts → inginerie” și introdu 13824 la Siemens: ar trebui să obții 12,5 bar.'],
+   q:'Traductor 0–25 bar pe un ADC de 12 biți (0…4095). Cât este 1 LSB în bar?',a:['≈ 0,0061 bar','≈ 0,098 bar','≈ 0,025 bar'],ok:0,why:'25 / 4095 ≈ 0,0061 bar.'},
+  {key:'q',nav:'Ex. 2 · Debit',sub:'Liniar și cu radical',kicker:'Exemplu rezolvat',title:'Exemplul 2: debit, liniar și cu extragere de radical',lead:'FT-201, 0–120 m³/h. Debitmetrul electromagnetic dă un semnal liniar; debitmetrul cu diafragmă măsoară ΔP, iar debitul este proporțional cu √ΔP.',tag:'FT-201 · 0–120 m³/h',
+   theory:['Liniar (electromagnetic): x = 45 / 120 = 0,375 → 10 mA → 1536 counts la 12 biți, 10368 la Siemens. Precizia unui debitmetru electromagnetic se dă de obicei în % din valoarea citită (de exemplu 0,5 %), nu din domeniu: la 45 m³/h înseamnă ±0,225 m³/h.','Cu diafragmă: Q = Qmax · √x. Pentru 45 m³/h, x = (45 / 120)² = 0,1406 → 6,25 mA → 576 counts la 12 biți. Radicalul amplifică erorile la debit mic: la 6 m³/h (5 %), x = 0,0025 → doar 10 counts la 12 biți, iar un count înseamnă 0,29 m³/h. La 8 biți, 1 count = 7,5 m³/h.','De aceea, la debitmetrele cu ΔP se folosește o tăiere a debitului mic (de exemplu sub 2–5 % se afișează 0) și se preferă rezoluție mare.'],
+   formula:'liniar: Q = Qmax · x      ΔP: Q = Qmax · √x,  x = (Q / Qmax)²',tex:[String.raw`\text{liniar:}\quad Q = Q_{max} \cdot x`,String.raw`\Delta P\text{:}\quad Q = Q_{max} \sqrt{x}, \qquad x = \left( \dfrac{Q}{Q_{max}} \right)^{2}`],
+   steps:['În modul liniar, compară eroarea senzorului (% din citire) la 10 și la 100 m³/h.','Comută pe „ΔP cu radical” și coboară debitul la 6 m³/h: urmărește LSB-ul local în tabel.','Treci pe 8 biți și observă pe graficul de trepte cât de mari devin salturile la debit mic.'],
+   q:'De ce un debitmetru cu ΔP are rezoluție slabă la debit mic?',a:['Pentru că debitul este proporțional cu √ΔP, iar panta radicalului este mare lângă zero','Pentru că 4–20 mA nu poate transmite valori mici','Pentru că ADC-ul are mai puțini biți la valori mici'],ok:0,why:'dQ/dx = Qmax / (2√x) crește spre infinit lângă zero; un count de ΔP înseamnă mult debit.'},
+  {key:'t',nav:'Ex. 3 · Temperatură',sub:'−50…150 °C · PT100',kicker:'Exemplu rezolvat',title:'Exemplul 3: temperatură cu domeniu negativ',lead:'TT-301: PT100 cu transmițător −50…+150 °C, 4–20 mA. Domeniul nu începe din zero, deci EUmin intră în ambele formule.',tag:'TT-301 · −50…150 °C',
+   theory:['Direct: x = (23,5 − (−50)) / (150 − (−50)) = 73,5 / 200 = 0,3675 → I = 9,88 mA → 1505 counts la 12 biți, 10161 la Siemens, 94 la 8 biți.','Invers: 94 counts la 8 biți dau −50 + 94 / 255 · 200 = 23,73 °C. Un LSB la 8 biți este 0,78 °C, prea mult pentru reglarea unei temperaturi. La 12 biți, 0,049 °C; la 16 biți, 0,003 °C.','Precizia senzorului: PT100 clasa B are ±(0,3 + 0,005 · |t|) °C, clasa A ±(0,15 + 0,002 · |t|) °C, la care se adaugă transmițătorul (de exemplu 0,1 % din 200 °C = 0,2 °C). Observație: modulele RTD Siemens pot citi PT100 direct și dau temperatura în zecimi de grad (235 = 23,5 °C), fără scalare.'],
+   formula:'T = −50 + counts / counts_max · 200      counts = round((T + 50) / 200 · counts_max)',tex:[String.raw`T = -50 + \dfrac{\text{counts}}{\text{counts}_{max}} \cdot 200`,String.raw`\text{counts} = \operatorname{round}\!\left( \dfrac{T + 50}{200} \cdot \text{counts}_{max} \right)`],
+   steps:['Verifică exemplul de 23,5 °C în tabel.','Alege 8 biți și compară ½ LSB cu toleranța senzorului.','Comută pe „counts → inginerie”: ce temperatură dau 0 counts? Dar 2048 la 12 biți?'],
+   q:'Domeniu −50…150 °C, Siemens 0…27648. Câte counts corespund la 0 °C?',a:['0','6912','13824'],ok:1,why:'x = 50 / 200 = 0,25; 0,25 · 27648 = 6912.'},
+  {key:'h',nav:'Ex. 4 · Nivel',sub:'Hidrostatic · 0–500 mbar',kicker:'Exemplu rezolvat',title:'Exemplul 4: nivel hidrostatic și densitatea lichidului',lead:'LT-401 măsoară presiunea la baza rezervorului, 0–500 mbar. Nivelul rezultă din h = p / (ρ · g), deci depinde de densitate.',tag:'LT-401 · 0–500 mbar',
+   theory:['Pentru apă (ρ = 1000 kg/m³), 500 mbar = 50 000 Pa înseamnă 50 000 / (1000 · 9,81) = 5,097 m. La 3,2 m: p = 313,9 mbar → x = 0,6278 → 14,05 mA → 2571 counts la 12 biți, 17359 la Siemens.','Dacă rezervorul conține motorină (ρ ≈ 840 kg/m³) dar scalarea a rămas pentru apă, la 3,2 m reali presiunea este doar 263,7 mbar, iar PLC-ul afișează 2,69 m: o eroare sistematică de −0,51 m (−16 %), mult peste orice cuantizare.','Lecția practică: înainte de a discuta biți, verifică ipotezele scalării (densitate, temperatură, montaj). Rezoluția nu repară o eroare de model.'],
+   formula:'h = p / (ρ · g)      p [mbar] = ρ · 9,81 · h / 100',tex:[String.raw`h = \dfrac{p}{\rho\, g}`,String.raw`p\,[\mathrm{mbar}] = \dfrac{\rho \cdot 9{,}81 \cdot h}{100}`],
+   steps:['Cu apă, verifică 3,2 m în tabel.','Schimbă lichidul real pe motorină și citește eroarea de densitate în bilanț.','Comută pe saramură (1200 kg/m³): eroarea își schimbă semnul.'],
+   q:'Scalarea e făcută pentru apă, dar lichidul are 840 kg/m³. Ce afișează PLC-ul la 4 m reali?',a:['≈ 3,36 m','4 m','≈ 4,76 m'],ok:0,why:'Presiunea este de 0,84 ori mai mică, deci nivelul afișat este 0,84 · 4 = 3,36 m.'},
+  {key:'v',nav:'Ex. 5 · Ieșire analogică',sub:'Robinet 0–100 %',kicker:'Exemplu rezolvat',title:'Exemplul 5: ieșire analogică spre un robinet de reglare',lead:'FCV-501 primește referința de deschidere 0–100 % prin 4–20 mA. Aici calculul merge invers: din % în counts pentru modulul AQ.',tag:'FCV-501 · AQ 4–20 mA',
+   theory:['Programul calculează o referință (de exemplu ieșirea unui PID) în %. Pentru 37,5 %: x = 0,375 → counts Siemens = 0,375 · 27648 = 10368 → 10 mA la borne.','La un DAC de 8 biți, 37,5 % devine round(95,6) = 96 counts, deci robinetul primește 37,65 %. Pașii de 0,39 % pot produce oscilații mici (limit cycling) într-o buclă de reglare fină; la 12 biți pasul este 0,024 %.','Bilanțul la ieșire include modulul AQ și poziționerul. Diferența dintre referință și poziția reală se verifică prin semnalul de feedback al poziției, citit pe o intrare analogică.'],
+   formula:'counts = round(SP / 100 · counts_max)      I = 4 + 16 · counts / counts_max',tex:[String.raw`\text{counts} = \operatorname{round}\!\left( \dfrac{\mathrm{SP}}{100} \cdot \text{counts}_{max} \right)`,String.raw`I = 4 + 16 \cdot \dfrac{\text{counts}}{\text{counts}_{max}}\un{mA}`],
+   steps:['Mută referința și urmărește counts trimiși modulului AQ.','Comută pe 8 biți: privește pașii de pe graficul de trepte.','Verifică invers: ce referință corespunde la 20736 counts Siemens?'],
+   q:'Ce counts trebuie scriși într-un AQ Siemens (0…27648, 4–20 mA) pentru 16 mA?',a:['20 736','22 118','27 648'],ok:0,why:'x = (16 − 4) / 16 = 0,75; 0,75 · 27648 = 20 736.'},
+  {key:'cmp',nav:'Ce rezoluție alegi?',sub:'Senzor vs. ADC',kicker:'Sinteză',title:'Rezoluție vs. precizie: când contează biții',lead:'Comparăm, pentru toate exemplele, eroarea senzorului cu eroarea de cuantizare la 8, 12, 16 biți și la Siemens.',tag:'Bilanț comparativ',
+   theory:['Rezoluția (cel mai mic pas) nu este același lucru cu precizia (cât de aproape este valoarea de adevăr). Un ADC de 16 biți nu face un senzor de 1 % mai precis.','Regula practică: cuantizarea devine neglijabilă când ½ LSB este de cel puțin 5–10 ori mai mic decât eroarea senzorului. La 12 biți, ½ LSB ≈ 0,012 % din domeniu, deci sub precizia majorității traductoarelor industriale.','Excepțiile apar la caracteristici neliniare (radicalul debitului la valori mici), la domenii foarte largi față de zona utilă și la bucle de reglare fine, unde pașii de ieșire produc oscilații.'],
+   formula:'½ LSB [% din domeniu] = 50 / counts_max      8 biți: 0,196 %   12 biți: 0,0122 %   16 biți: 0,00076 %',tex:[String.raw`\tfrac{1}{2}\,\text{LSB}\ [\%] = \dfrac{50}{\text{counts}_{max}}`,String.raw`8\text{ biți: } 0{,}196\,\% \qquad 12\text{ biți: } 0{,}0122\,\% \qquad 16\text{ biți: } 0{,}00076\,\%`],
+   steps:['Privește graficul: unde se află punctele de 8 biți față de bara senzorului?','Mută punctul de lucru la 5 % din domeniu și urmărește debitul cu ΔP.','Alege pentru fiecare mărime rezoluția minimă la care cuantizarea devine neglijabilă.'],
+   q:'Senzor de presiune 0,5 % din domeniu. Cel mai mic ADC la care cuantizarea este de cel puțin 10 ori mai mică?',a:['8 biți (½ LSB ≈ 0,2 %)','12 biți (½ LSB ≈ 0,012 %)','Doar 16 biți'],ok:1,why:'0,5 % / 10 = 0,05 %; 8 biți (0,196 %) nu ajunge, 12 biți (0,012 %) da.'}
+];
+
+PLCLab.module({
+  num:5,title:'Conversie analog–digitală',
+  railNote:'Modulul 05 · intrări analogice, ADC, scalare în ambele sensuri și bilanțul erorilor. Conexiunile sunt conceptuale; verifică manualul modulului analogic real.',
+  disclaimer:'Calculele folosesc un ADC ideal. Modulele reale au și erori de liniaritate, deriva cu temperatura și filtre; pragurile de diagnostic diferă între aparate.',
+  lessons:lessons.concat(ELESSONS),
+  build(ctx){
+    const ui=ctx.ui;
+    ctx.lab.innerHTML=`<div id="A"><div class="kpis" id="kpis"></div><div class="lab"><div class="stack"><section class="card"><div class="card-h"><div><h2>Circuit senzor → intrare analogică</h2><small id="sub"></small></div><span class="chip acc" id="chip"></span></div><div class="card-b"><div class="stage scroll" id="circ"></div></div></section><section class="card"><div class="card-h"><div><h2>Cuantizare · zoom pe treptele ADC</h2><small>linia întreruptă = conversie ideală · treptele = ce vede PLC-ul</small></div></div><div class="card-b"><div class="stage scroll" id="quant"></div><div class="formula eq" id="calc" style="margin:12px 0 0"></div></div></section></div><section class="card"><div class="card-h"><div><h2>Panou de simulare</h2><small>Senzor, rezoluție, defecte</small></div></div><div id="ctl"></div><div id="res"></div></section></div></div><div id="B" hidden><div class="kpis" id="ek"></div><div class="lab"><div class="stack" id="ev"></div><section class="card"><div class="card-h"><div><h2>Parametri</h2><small>Exemplu, rezoluție, precizii</small></div></div><div id="ectl"></div></section></div></div>`;
+    const $=id=>ctx.lab.querySelector('#'+id);
+    function render(){renderOut();renderCtl()}
+    function renderOut(){
+      const d=data(),L=st.lesson,U=st.mode==='v'?'V':'mA';
+      $('kpis').innerHTML=ui.kpi('Semnal la intrare',`${nf(d.sig)} ${U}`,'acc')+ui.kpi('Valoare RAW',String(d.raw))+ui.kpi('Valoare inginerească',`${nf(d.eu,2)} ${st.euUnit}`,d.valid?'on':'bad')+ui.kpi('Rezoluție / stare',`${st.bits} biți · ${d.valid?'OK':'!'}`,d.valid?'':'bad');
+      $('sub').textContent=st.mode==='v'?'Circuit 0–10 V · AI diferențial, referință comună':'Buclă 4–20 mA · transmițător 2 fire';
+      $('chip').textContent=st.mode==='v'?'0–10 V':'4–20 mA';
+      $('circ').innerHTML=circuit(d);
+      $('quant').innerHTML=quant(d);
+      const xs=st.mode==='v'?`${nf(d.sig,3)} V`:`${nf(d.sig,3)} mA`;
+      const UU=PLCLab.tu(st.euUnit);
+      $('calc').innerHTML=TB([st.mode==='v'?String.raw`\mathrm{RAW} = \operatorname{round}\!\left( \dfrac{${tn(d.sig,3)}\un{V}}{10\un{V}} \cdot ${d.max} \right) = \hl{${d.raw}}`:String.raw`\mathrm{RAW} = \operatorname{round}\!\left( \dfrac{${tn(d.sig,3)} - 4}{16} \cdot ${d.max} \right) = \hl{${d.raw}}`,String.raw`\mathrm{EU} = \dfrac{${d.raw}}{${d.max}} \cdot ${tn(st.euMax,2)}${UU} = \hl{${tn(d.eu,3)}${UU}}`]);
+      const w=ui.wrow('1 LSB',`${nf(d.lsb*1000,3)} ${st.mode==='v'?'mV':'µA'}`,'','lățimea unei trepte')+ui.wrow('Pas inginerești',`${nf(d.euStep,5)} ${st.euUnit}`,'')+ui.wrow('Eroare maximă',`± ${nf(d.lsb*500,3)} ${st.mode==='v'?'mV':'µA'}`,'','½ LSB')+ui.wrow('Stare canal',d.alarm,d.valid?'on':'bad');
+      let msg;
+      if(st.fault==='open'&&st.mode==='ma')msg=['Bucla este deschisă: curentul scade sub 4 mA, deci PLC-ul poate declara fir rupt.','bad'];
+      else if(st.fault==='open')msg=['0 V la intrare: poate fi un zero real sau un fir rupt. Semnalul 0–10 V nu le poate deosebi.','warn'];
+      else if(st.fault!=='none')msg=[st.fault==='low'?'Semnal sub domeniul nominal: valoarea nu este validă.':'Semnal peste domeniul nominal: valoarea este limitată și raportată ca invalidă.','bad'];
+      else msg=['Măsurare validă: valoarea se încadrează în domeniul nominal.','ok'];
+      $('res').innerHTML=`<div class="ctl"><div class="ctl-l"><span>Rezultate</span></div><div class="watch">${w}</div><div style="margin-top:10px">${ui.note(msg[0],msg[1])}</div></div>`;
+      const lab=ctx.lab.querySelector('[data-r="pctl"]');if(lab)lab.textContent=L===3?`${nf(st.pct*0.16,2)} bar`:L===4?`${nf(st.pct*0.05,2)} m`:`${nf(st.pct,1)} %`;
+    }
+    function renderCtl(){
+      const L=st.lesson;
+      let h='';
+      if(L===0||L===5||L===6)h+=ui.ctl('Tip de intrare',ui.seg('mode',[['v','0–10 V'],['ma','4–20 mA']],st.mode));
+      h+=`<div class="ctl"><div class="ctl-l"><span>${L===3?'Presiune reală':L===4?'Nivel rezervor':'Valoare proces'}</span><b data-r="pctl"></b></div><input type="range" min="0" max="100" step="0.5" value="${st.pct}" data-r="pct" aria-label="Valoare proces"><div class="btns" style="margin-top:8px">${[0,25,50,75,100].map(v=>`<button type="button" class="btn sm" data-pct="${v}">${v} %</button>`).join('')}</div></div>`;
+      h+=ui.ctl('Rezoluție ADC',ui.seg('bits',[[8,'8 biți'],[10,'10 biți'],[12,'12 biți'],[16,'16 biți']],st.bits));
+      if(L===6)h+=ui.ctl('Domeniu fizic',`<div class="field"><label>Maxim</label><input class="inp" type="number" min="1" max="10000" value="${st.euMax}" data-r="eumax" aria-label="Maxim domeniu"><select class="inp" data-r="unit" aria-label="Unitate">${['%','bar','°C','m','m³/h'].map(u=>`<option ${u===st.euUnit?'selected':''}>${u}</option>`).join('')}</select></div>`);
+      if(L>=2)h+=ui.ctl('Simulare defecte',`<div class="seg wrap">${[['none','Normal'],['open',st.mode==='ma'?'Buclă deschisă':'Fir întrerupt'],['low','Subdomeniu'],['high','Supradomeniu']].map(([v,l])=>`<button type="button" class="${st.fault===v?'sel':''}" data-set="fault" data-v="${v}">${l}</button>`).join('')}</div>`);
+      $('ctl').innerHTML=h;
+      renderOut();
+    }
+    ctx.lab.addEventListener('click',e=>{
+      if(st.lesson>=7)return;const b=e.target.closest('[data-set],[data-pct]');if(!b)return;
+      if(b.dataset.pct!==undefined){st.pct=+b.dataset.pct;const r=ctx.lab.querySelector('[data-r="pct"]');if(r)r.value=st.pct;renderOut();return}
+      const k=b.dataset.set;st[k]=k==='bits'?+b.dataset.v:b.dataset.v;if(k==='mode')st.fault='none';render();
+    });
+    ctx.lab.addEventListener('input',e=>{
+      if(st.lesson>=7)return;const r=e.target.closest('[data-r]');if(!r)return;
+      if(r.dataset.r==='pct'){st.pct=+r.value;renderOut()}
+    });
+    ctx.lab.addEventListener('change',e=>{
+      const r=e.target.closest('[data-r]');if(!r)return;
+      if(r.dataset.r==='eumax'){st.euMax=clamp(Number(r.value)||100,1,10000);render()}
+      if(r.dataset.r==='unit'){st.euUnit=r.value;render()}
+    });
+    /* ---------- partea de inginerie (lecțiile 8–14) ---------- */
+    const B=ctx.lab.querySelector('#B'),A=ctx.lab.querySelector('#A'),$b=id=>B.querySelector('#'+id);
+    function eKpis(r){
+      const d=Math.min(r.E.d,4);
+      return ui.kpi('Valoare inginerească',`${nf(r.ind,d)} ${r.U}`,'acc')+ui.kpi('Semnal',`${nf(r.sig.v,3)} ${r.sig.u}`)+ui.kpi(`Counts · ${es.res==='S7'?'Siemens':es.res+' biți'}`,String(r.cnt))+ui.kpi('1 LSB',`${nf(r.rows.find(x=>x.k===es.res).lsb,d+1)} ${r.U}`)+ui.kpi('Incertitudine (RSS)',`± ${nf(r.rss,d)} ${r.U}`,r.qz>r.sens?'bad':'on');
+    }
+    function card(t,sub,body){return `<section class="card"><div class="card-h"><div><h2>${t}</h2><small>${sub}</small></div></div><div class="card-b">${body}</div></section>`}
+    function ePaint(){
+      if(es.ex==='cmp'){
+        const D=cmpData();
+        const rec=D.map(d=>{const i=d.q.slice(0,3).findIndex(q=>q*10<=d.sens);return i<0?'> 16 biți':RES[i][1]});
+        $b('ek').innerHTML=ui.kpi('Punct de lucru',`${es.cmp} % din domeniu`,'acc')+ui.kpi('½ LSB 8 biți','0,196 %')+ui.kpi('½ LSB 12 biți','0,0122 %')+ui.kpi('½ LSB 16 biți','0,00076 %','on');
+        const rows=D.map((d,i)=>`<tr><td>${d.l}</td><td class="mono">${nf(d.e,2)} ${d.U}</td><td class="mono">±${nf(d.sens,3)}</td>${d.q.map(q=>`<td class="mono" style="color:${q>d.sens?'var(--bad)':q*10>d.sens?'var(--warn)':'var(--on)'}">±${nf(q,q<0.001?6:4)}</td>`).join('')}<td><b>${rec[i]}</b></td></tr>`).join('');
+        $b('ev').innerHTML=card('Senzor vs. cuantizare','% din domeniu, scară logaritmică · bara = senzor, punctele = ½ LSB',`<div class="stage">${cmpSvg(D)}</div>`)+card('Tabel comparativ','erori în unități inginerești · roșu = cuantizarea domină · galben = comparabilă · verde = neglijabilă',`<div style="overflow-x:auto"><table class="tbl" style="font-size:13px"><thead><tr><th>Mărime</th><th>Valoare</th><th>Senzor</th><th>½ LSB 8 b</th><th>12 b</th><th>16 b</th><th>Siemens</th><th>Rezoluție minimă</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+        return;
+      }
+      const r=ecomp();
+      $b('ek').innerHTML=eKpis(r);
+      $b('ev').innerHTML=card(`${r.E.tag} · ${r.E.name}`,`${V(r.E.dev)} · ${nf(r.lo,2)}…${nf(r.hi,3)} ${r.U} · ${r.sig.t}`,`<div class="stage">${chainSvg(r)}</div><div class="stage" style="margin-top:12px">${transferSvg(r)}</div>`)
+        +card('Calcul pas cu pas',es.dir==='e2c'?'inginerie → counts, apoi verificare inversă':'counts → inginerie',`<div class="calc" style="margin-top:0">${eCalc(r)}</div><div style="overflow-x:auto;margin-top:12px">${eTable(r)}</div>`)
+        +card('Treptele de cuantizare','zoom în jurul punctului de lucru · linia punctată = conversie ideală',`<div class="stage">${stairSvg(r)}</div>`)
+        +card('Bilanțul erorilor','la valoarea curentă, în unități inginerești',eBudget(r))
+        +card('Cod SCL în TIA Portal','NORM_X / SCALE_X pe domeniul nominal Siemens 0…27648',`<pre class="calc" style="margin-top:0;white-space:pre;font-size:12.5px">${ctx.esc(eCode(r))}</pre>`);
+    }
+    const eseg=(k,opts,v)=>`<div class="seg wrap">${opts.map(([val,l])=>`<button type="button" class="${String(v)===String(val)?'sel':''}" data-es="${k}" data-ev="${val}">${l}</button>`).join('')}</div>`;
+    const esl=(k,l,min,max,step,v,txt)=>`<div class="ctl"><div class="ctl-l"><span>${l}</span><b data-elb="${k}">${txt}</b></div><input type="range" min="${min}" max="${max}" step="${step}" value="${v}" data-esl="${k}" aria-label="${l}"></div>`;
+    function eLabel(k){
+      const r=es.ex==='cmp'?null:ecomp();
+      if(k==='ev')return `${nf(es.ev,3)} ${r.U}`;if(k==='cnt')return `${es.cnt} counts`;if(k==='sens')return `${nf(es.sens,2)} %`;if(k==='mod')return `${nf(es.mod,2)} %`;if(k==='qcut')return `${es.qcut} %`;if(k==='cmp')return `${es.cmp} %`;return '';
+    }
+    function eCtl(){
+      let h='';
+      if(es.ex==='cmp'){h+=esl('cmp','Punct de lucru (% din domeniu)',1,100,1,es.cmp,eLabel('cmp'))+`<div class="ctl">${ui.note('Senzorii sunt cei din exemplele 1–5 (debitul apare de două ori: electromagnetic și ΔP). Precizia modulului nu este inclusă aici, ca să comparăm doar senzorul cu rezoluția.','')}</div>`;$b('ectl').innerHTML=h;return}
+      const E=exCur(),lo=V(E.lo),hi=V(E.hi),full=FULL[es.res];
+      h+=ui.ctl('Direcția calculului',eseg('dir',[['e2c',E.out?'Referință → counts':'Inginerie → counts'],['c2e','Counts → inginerie']],es.dir));
+      if(es.dir==='e2c')h+=esl('ev',es.ex==='h'?'Nivel real':E.out?'Referință':'Valoare reală',lo,hi,(hi-lo)/1000,es.ev,eLabel('ev'));
+      else h+=`<div class="ctl"><div class="ctl-l"><span>Counts citiți</span><b data-elb="cnt">${es.cnt} counts</b></div><input type="range" min="0" max="${full}" step="1" value="${es.cnt}" data-esl="cnt" aria-label="Counts"><div class="field" style="margin-top:8px"><label>valoare exactă</label><input class="inp" type="number" min="0" max="${full}" step="1" value="${es.cnt}" data-ecnt="1" aria-label="Counts exacți"></div></div>`;
+      h+=ui.ctl('Rezoluție / domeniu counts',eseg('res',[['8','8 biți'],['12','12 biți'],['16','16 biți'],['S7','Siemens 27648']],es.res));
+      if(es.ex==='gen')h+=ui.ctl('Domeniu inginerie',`<div class="field"><label>min</label><input class="inp" type="number" value="${es.glo}" data-eg="glo" aria-label="Minim"><label>max</label><input class="inp" type="number" value="${es.ghi}" data-eg="ghi" aria-label="Maxim"><select class="inp" data-eg="gunit" aria-label="Unitate">${['%','bar','°C','m','m³/h','kg/h','rpm'].map(u=>`<option ${u===es.gunit?'selected':''}>${u}</option>`).join('')}</select></div><div style="margin-top:8px">${eseg('gsig',[['ma','4–20 mA'],['v','0–10 V']],es.gsig)}</div>`);
+      if(es.ex==='q')h+=ui.ctl('Tip debitmetru',eseg('qk',[['lin','Electromagnetic (liniar)'],['sqrt','ΔP cu radical']],es.qk))+(es.qk==='sqrt'?esl('qcut','Tăiere debit mic',0,10,0.5,es.qcut,eLabel('qcut')):'');
+      if(es.ex==='h')h+=ui.ctl('Lichid real (scalare pentru apă)',eseg('rho',[[1000,'Apă 1000'],[840,'Motorină 840'],[1200,'Saramură 1200']],es.rho));
+      if(es.ex==='t')h+=ui.ctl('Clasa PT100',eseg('rtd',[['A','Clasa A'],['B','Clasa B']],es.rtd));
+      const st_=V(E.sens);
+      h+=esl('sens',st_==='rd'?'Precizie senzor (% din citire)':st_==='rtd'?'Precizie transmițător (% din domeniu)':st_==='dp'?'Precizie traductor ΔP (% din domeniu)':'Precizie senzor (% din domeniu)',0,2,0.05,es.sens,eLabel('sens'));
+      h+=esl('mod','Precizie modul analogic (% din domeniu)',0,1,0.05,es.mod,eLabel('mod'));
+      h+=`<div class="ctl">${ui.note('Precizia modulului se ia din fișa tehnică („limită de eroare operațională”, tipic 0,1…0,5 % pe tot domeniul de temperatură). Valorile de aici sunt exemple.','')}</div>`;
+      $b('ectl').innerHTML=h;
+    }
+    function eAll(){eCtl();ePaint()}
+    B.addEventListener('click',e=>{
+      const b=e.target.closest('[data-es]');if(!b)return;
+      const k=b.dataset.es,v=b.dataset.ev,r=es.ex==='cmp'?null:ecomp();
+      if(k==='dir'){if(v==='c2e'&&es.dir!=='c2e')es.cnt=r.cnt;if(v==='e2c'&&es.dir!=='e2c')es.ev=es.ex==='h'?r.ind:clamp(r.ind,r.lo,r.hi);es.dir=v}
+      else if(k==='res'){if(es.dir==='c2e')es.cnt=Math.round(r.xc*FULL[v]);es.res=v}
+      else if(k==='rho')es.rho=+v;
+      else if(k==='qk'){es.qk=v;es.sens=v==='lin'?0.5:1}
+      else es[k]=v;
+      eAll();
+    });
+    B.addEventListener('input',e=>{
+      const s=e.target.closest('[data-esl]');
+      if(s){const k=s.dataset.esl;es[k]=+s.value;const lb=B.querySelector(`[data-elb="${k}"]`);if(lb)lb.textContent=eLabel(k);if(k==='cnt'){const n=B.querySelector('[data-ecnt]');if(n)n.value=es.cnt}ePaint();return}
+      const n=e.target.closest('[data-ecnt]');if(n&&n.value!==''){es.cnt=clamp(Math.round(+n.value),0,FULL[es.res]);const sl=B.querySelector('[data-esl="cnt"]');if(sl)sl.value=es.cnt;const lb=B.querySelector('[data-elb="cnt"]');if(lb)lb.textContent=eLabel('cnt');ePaint()}
+    });
+    B.addEventListener('change',e=>{
+      const g=e.target.closest('[data-eg]');if(!g)return;const k=g.dataset.eg;
+      if(k==='gunit')es.gunit=g.value;else{const v=Number(g.value);if(isFinite(v))es[k]=v}
+      if(es.ghi<=es.glo)es.ghi=es.glo+1;es.ev=clamp(es.ev,es.glo,es.ghi);eAll();
+    });
+    function eShow(i){
+      const L=ELESSONS[i-7];es.ex=L.key;
+      if(L.key!=='cmp'){const E=EX[L.key];es.ev=E.val;es.sens=E.s0;es.mod=0.2;es.dir='e2c';es.res='12';es.qk='lin';es.rho=1000;es.rtd='B';es.qcut=2;if(L.key==='gen'){es.glo=0;es.ghi=100;es.gunit='%';es.gsig='ma'}es.cnt=Math.round(toX(es.ev)*4095)}
+      eAll();
+    }
+    return {show(i){
+      st.lesson=i;A.hidden=i>=7;B.hidden=i<7;if(i>=7){eShow(i);return}
+      const modes=['v','v','ma','ma','v','ma','ma'];
+      Object.assign(st,{lesson:i,mode:modes[i],euMax:i===3?16:i===4?5:i===6?10:100,euUnit:i===3?'bar':i===4?'m':i===6?'bar':'%',fault:'none',pct:50,bits:12});
+      render();
+    }};
+  }
+});
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PLC LAB — Modul 04 · Tipuri de date</title>
+<script>try{var t=JSON.parse(localStorage.getItem('plclab_theme'));if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="stylesheet" href="assets/katex/katex.min.css">
+<link rel="stylesheet" href="assets/plclab.css">
+<style>
+.bits{display:flex;flex-wrap:wrap;gap:10px}
+.byte{display:grid;grid-template-columns:repeat(8,1fr);gap:3px;padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--panel);flex:1 1 150px;min-width:150px}
+.byte .bl{grid-column:1/-1;font:650 10.5px var(--mono);color:var(--muted);display:flex;justify-content:space-between;padding:0 2px 3px}
+.bit{border:1px solid var(--line2);background:var(--sunken);border-radius:6px;padding:4px 0 5px;display:flex;flex-direction:column;align-items:center;min-width:0}
+.bit small{font:600 9.5px var(--mono);color:var(--muted)}
+.bit b{font:800 16px var(--mono);color:var(--ink2)}
+.bit.hi{background:var(--on-soft);border-color:var(--on)}
+.bit.hi b{color:var(--on)}
+.bit.sg{box-shadow:inset 0 -3px 0 var(--warn)}
+.bit.ex{box-shadow:inset 0 -3px 0 var(--accent)}
+.bit.fr{box-shadow:inset 0 -3px 0 var(--off)}
+.bit:disabled{cursor:default}
+button.bit:hover{border-color:var(--accent)}
+.ro{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:14px}
+.ro div{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 12px;min-width:0}
+.ro small{display:block;font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.ro b{font:700 15px var(--mono);word-break:break-all}
+.meter2{height:14px;border-radius:9px;background:var(--line);overflow:hidden;margin-top:12px}
+.meter2 span{display:block;height:100%;background:var(--accent);transition:width .1s}
+.big-lbl{font-size:13px;color:var(--muted);margin:0 0 10px}
+.keylegend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-top:10px;flex-wrap:wrap}
+.keylegend i{display:inline-block;width:14px;height:4px;border-radius:2px;margin-right:6px;vertical-align:middle}
+</style>
+</head>
+<body>
+<noscript>Acest curs interactiv are nevoie de JavaScript.</noscript>
+<script src="assets/katex/katex.min.js"></script>
+<script src="assets/plclab.js"></script>
+<script src="assets/schema.js"></script>
+<script>
+(function(){
+'use strict';
+const K=SCH;
+const S={flag:false,bits:0b10000001,word:false,signed:true,num:1234,large:'2147483647',real:'0.1',ms:2500,run:false,et:0,raw:13824};
+let timer=null;
+const s16=x=>(x<<16)>>16;
+
+function grid(value,width,opts){
+  opts=opts||{};
+  let groups='';const nB=width/8;
+  for(let B=nB-1;B>=0;B--){
+    let cells='';
+    for(let i=B*8+7;i>=B*8;i--){
+      const bit=Number((BigInt(value)>>BigInt(i))&1n);
+      let cls=bit?'hi':'';
+      if(opts.real){cls+=i===31?' sg':i>=23?' ex':' fr'}
+      else if(opts.sign&&i===width-1)cls+=' sg';
+      cells+=opts.click?`<button type="button" class="bit ${cls}" data-bit="${i}" title="bit ${i}, pondere 2^${i}" aria-label="bit ${i} = ${bit}"><small>${i}</small><b>${bit}</b></button>`:`<div class="bit ${cls}" title="bit ${i}"><small>${i}</small><b>${bit}</b></div>`;
+    }
+    groups+=`<div class="byte"><div class="bl"><span>byte ${nB-1-B}</span><span>bit ${B*8+7}…${B*8}</span></div>${cells}</div>`;
+  }
+  return `<div class="bits">${groups}</div>`;
+}
+const ro=items=>`<div class="ro">${items.map(([l,v])=>`<div><small>${l}</small><b>${v}</b></div>`).join('')}</div>`;
+const B=(items)=>`<div class="btns">${items.map(([l,a,on])=>`<button type="button" class="btn ${on?'pri':''}" data-a="${a}">${l}</button>`).join('')}</div>`;
+
+const lessons=[
+  {nav:'BOOL și logică',sub:'0 / 1',kicker:'Tipuri elementare',title:'BOOL: un singur bit',lead:'Legătura dintre un buton, o variabilă BOOL și o lampă.',tag:'BOOL · 1 bit',
+   theory:['BOOL reprezintă o condiție binară: TRUE (1) sau FALSE (0). Vine de la un buton, un senzor sau rezultatul unei operații logice.','În memorie, un BOOL ocupă un bit, dar unele platforme îl aliniază la un byte în blocurile de date.'],
+   steps:['Comută butonul virtual.','Urmărește valoarea BOOL și lampa.','Gândește-te ce alte semnale din instalație sunt BOOL.'],
+   q:'Ce valori poate lua un BOOL?',a:['0 și 1','0 până la 255','Orice număr real'],ok:0,why:'BOOL are doar două stări: FALSE (0) și TRUE (1).'},
+  {nav:'BYTE și WORD',sub:'8 / 16 biți',kicker:'Șiruri de biți',title:'BYTE și WORD',lead:'Comută biții și urmărește aceeași valoare în binar, hexazecimal și zecimal.',tag:'8 · 16 biți',
+   theory:['BYTE are 8 biți, WORD are 16 biți. Sunt șiruri de biți: nu au semn, iar interpretarea ca număr depinde de operație.','Hexazecimalul grupează câte 4 biți într-o cifră: 16#00FF = 2#1111_1111 = 255. Un WORD conține 2 bytes.'],
+   formula:'valoare = Σ bitᵢ · 2ⁱ',tex:[String.raw`\text{valoare} = \sum_{i} b_i \cdot 2^{i}`],
+   steps:['Dă clic pe biți ca să-i schimbi.','Comută între BYTE și WORD.','Construiește 16#80 și 16#81 și compară zecimalul.'],
+   q:'Ce valoare are 1000 0001 în binar?',a:['128','129','255'],ok:1,why:'128 + 1 = 129.'},
+  {nav:'INT și UINT',sub:'cu și fără semn',kicker:'Întregi pe 16 biți',title:'INT și UINT: același șir de biți, două interpretări',lead:'Compară întregii cu semn și fără semn și explorează limitele lor.',tag:'−32768 … 65535',
+   theory:['INT este un întreg cu semn pe 16 biți (−32 768 … 32 767), reprezentat în complement față de 2. UINT este fără semn (0 … 65 535).','Bitul 15 este bit de semn doar la INT. Exemplu: 16#FFFF înseamnă −1 ca INT și 65 535 ca UINT.'],
+   steps:['Introdu o valoare și compară cele două interpretări.','Alege 16#FFFF, apoi 16#8000.','Observă bitul de semn (marcat cu portocaliu).'],
+   q:'Care este valoarea maximă a unui INT pe 16 biți?',a:['32767','65535','32768'],ok:0,why:'2¹⁵ − 1 = 32 767; bitul 15 este rezervat semnului.'},
+  {nav:'DINT și UDINT',sub:'32 de biți',kicker:'Întregi pe 32 de biți',title:'DINT și UDINT: 32 de biți și depășirea domeniului',lead:'Valori întregi mari și ce se întâmplă când treci peste limită.',tag:'32 biți',
+   theory:['DINT folosește 32 de biți cu semn (−2 147 483 648 … 2 147 483 647); UDINT folosește 32 de biți fără semn (0 … 4 294 967 295).','Depășirea nu se comportă identic pe toate platformele. Aici afișăm reinterpretarea pe 32 de biți (wrap-around); un PLC real poate semnala eroare.'],
+   steps:['Alege „DINT max”, apoi „DINT max + 1”.','Compară valoarea DINT cu UDINT pentru același șir de biți.','Încearcă „UDINT max + 1”.'],
+   q:'Care este intervalul DINT?',a:['0…65535','−2147483648…2147483647','−128…127'],ok:1,why:'DINT are 32 de biți cu semn.'},
+  {nav:'REAL și precizie',sub:'IEEE 754',kicker:'Virgulă mobilă',title:'REAL: numere cu virgulă mobilă',lead:'Semn, exponent și mantisă: de ce 0,1 nu se poate reprezenta exact.',tag:'IEEE 754 · binary32',
+   theory:['REAL este un număr cu virgulă mobilă pe 32 de biți: 1 bit de semn, 8 biți de exponent, 23 de biți de fracție. Are cam 7 cifre zecimale semnificative.','Valori ca 0,1 nu au reprezentare binară exactă. După calcule, nu compara două REAL prin egalitate; folosește o toleranță.'],
+   formula:'x = (−1)^semn · 1,fracție · 2^(exponent − 127)',tex:[String.raw`x = (-1)^{s} \cdot 1{,}f \cdot 2^{\,e - 127}`],
+   steps:['Introdu 0.1 și citește valoarea efectiv stocată.','Încearcă 12345678: observă rotunjirea.','Compară biții de exponent pentru 1 și 2.'],
+   q:'Este 0,1 reprezentabil exact în binary32?',a:['Da','Nu, este aproximat','Doar pe 16 biți'],ok:1,why:'0,1 are o dezvoltare binară infinită, deci este rotunjit.'},
+  {nav:'TIME și temporizatoare',sub:'T#2S500MS',kicker:'Durate',title:'TIME: durate pentru temporizatoare',lead:'Introdu valori de timp și urmărește un temporizator care numără până la ele.',tag:'TIME · ms',
+   theory:['TIME descrie o durată, nu o dată calendaristică. Se scrie ca literal: T#2s500ms. Intern este de obicei un DINT în milisecunde.','Temporizatoarele TON, TOF și TP primesc PT de tip TIME, iar timpul scurs ET este tot TIME.'],
+   formula:'T#2s500ms = 2 · 1000 + 500 = 2500 ms',tex:[String.raw`\texttt{T\#2s500ms} = 2 \cdot 1000 + 500 = 2500\un{ms}`],
+   steps:['Introdu o durată în milisecunde.','Pornește temporizatorul și urmărește ET.','Încearcă T#2s500ms și citește literalul.'],
+   q:'Câte milisecunde are T#2s500ms?',a:['250','2500','20500'],ok:1,why:'2 s = 2000 ms, plus 500 ms.'},
+  {nav:'Conversii și aplicație',sub:'RAW → inginerie',kicker:'Aplicație',title:'Conversii: de la valoarea brută la unități inginerești',lead:'Scalează o intrare analogică: INT brut → REAL procent → temperatură.',tag:'INT → REAL',
+   theory:['Conversiile de tip se folosesc la calcule, afișare și comunicații. Valoarea brută a unei intrări analogice Siemens este un INT 0…27 648, care se convertește în REAL înainte de scalare.','În TIA Portal: NORM_X convertește INT în REAL normat 0,0…1,0; SCALE_X îl transformă în unități inginerești.'],
+   formula:'procent = RAW / 27648 · 100;   T [°C] = −20 + procent',tex:[String.raw`\text{procent} = \dfrac{\mathrm{RAW}}{27648} \cdot 100`,String.raw`T\,[{}^{\circ}\mathrm{C}] = -20 + \text{procent}`],
+   steps:['Mută glisorul valorii brute.','Urmărește lanțul INT → REAL → °C.','Verifică 13 824 → 50 % → 30 °C.'],
+   q:'Dacă 0…27 648 corespunde la 0…100 %, cât înseamnă 13 824?',a:['25 %','50 %','75 %'],ok:1,why:'13 824 este exact jumătate din 27 648.'}
+];
+
+PLCLab.module({
+  num:4,title:'Tipuri de date',
+  railNote:'Modulul 04 · tipuri de date IEC 61131-3. Detaliile de conversie și depășire depind de platformă.',
+  disclaimer:'Simulările de depășire, conversie și reprezentare REAL sunt demonstrative. Pentru instalații reale verifică manualul CPU-ului și comportamentul mediului de programare.',
+  lessons,
+  build(ctx){
+    const ui=ctx.ui;
+    ctx.lab.innerHTML=`<div class="kpis" id="kpis"></div><div class="lab"><section class="card"><div class="card-h"><div><h2>Vizualizare și experiment</h2><small id="sub"></small></div><span class="chip acc" id="chip"></span></div><div class="card-b" id="viz"></div></section><section class="card"><div class="card-h"><div><h2>Panou de comandă</h2><small>Modifică datele</small></div></div><div id="ctl"></div></section></div>`;
+    const $=id=>ctx.lab.querySelector('#'+id);
+    let L=0;
+    function draw(skipCtl){
+      let v='',c='',type='',val='',bits='',range='';
+      if(L===0){
+        type='BOOL';val=S.flag?'TRUE':'FALSE';bits='1';range='0 / 1';
+        let s=K.box(20,40,170,120,'',12)+K.t(40,66,'%I0.0 · buton','t-s')+K.hit('flag','Comută butonul',`<circle cx="105" cy="110" r="30" fill="${S.flag?'var(--on)':'var(--line2)'}" stroke="var(--dev-line)" stroke-width="2"/>`);
+        s+=K.w([[190,100],[270,100]],S.flag?'on':'')+`<rect x="270" y="68" width="120" height="64" rx="10" class="box ${S.flag?'on':''}"/><text class="t-mono" x="330" y="96" text-anchor="middle">BOOL</text><text class="t-mono ${S.flag?'t-on':''}" x="330" y="118" text-anchor="middle">${S.flag?'TRUE':'FALSE'}</text>`;
+        s+=K.w([[390,100],[480,100]],S.flag?'on':'')+K.lamp(530,100,34,S.flag,'g')+K.t(530,160,'%Q0.0 · lampă','t-s','middle');
+        v=`<div class="stage">${K.svg(620,190,s,'Buton, variabilă BOOL și lampă')}</div>`+ro([['Valoare',val],['Ca număr',S.flag?'1':'0'],['Lampa',S.flag?'APRINSĂ':'STINSĂ']]);
+        c=ui.ctl('Variabilă',`<button type="button" class="btn big ${S.flag?'on':''}" data-a="flag">${S.flag?'TRUE · apasă pentru FALSE':'FALSE · apasă pentru TRUE'}</button>`);
+      }
+      if(L===1){
+        const w=S.word?16:8,n=S.bits&(S.word?0xFFFF:0xFF);
+        type=S.word?'WORD':'BYTE';val=String(n);bits=String(w);range=S.word?'0…65535':'0…255';
+        v=`<p class="big-lbl">Fiecare celulă este un bit. Dă clic ca să-l schimbi.</p>`+grid(n,w,{click:true})+ro([['BIN','2#'+n.toString(2).padStart(w,'0').replace(/(\d{4})(?=\d)/g,'$1_')],['HEX','16#'+n.toString(16).toUpperCase().padStart(w/4,'0')],['DEC (fără semn)',n],['Biți activi',n.toString(2).replace(/0/g,'').length]]);
+        c=ui.ctl('Lățime',ui.seg('word',[['0','BYTE · 8 biți'],['1','WORD · 16 biți']],S.word?'1':'0'))+ui.ctl('Valori rapide',B([['Toți 0','zero'],['Toți 1','ones'],['16#80','h80'],['16#81','h81']]));
+      }
+      if(L===2){
+        const raw=((Math.trunc(Number(S.num)||0)%65536)+65536)%65536,si=s16(raw);
+        type=S.signed?'INT':'UINT';val=String(S.signed?si:raw);bits='16';range=S.signed?'−32768…32767':'0…65535';
+        v=`<p class="big-lbl">Același șir de 16 biți, două interpretări</p>`+grid(raw,16,{sign:S.signed})+ro([['HEX','16#'+raw.toString(16).toUpperCase().padStart(4,'0')],['INT (cu semn)',si],['UINT (fără semn)',raw],['Bitul 15',raw>>15?'1 (negativ la INT)':'0']]);
+        c=ui.ctl('Valoare întreagă',`<input class="inp" type="number" step="1" value="${S.num}" data-r="num" aria-label="Valoare întreagă">`)+ui.ctl('Interpretare',ui.seg('signed',[['1','INT · cu semn'],['0','UINT · fără semn']],S.signed?'1':'0'))+ui.ctl('Valori rapide',B([['16#FFFF','ffff'],['16#8000','h8000'],['32767','i32767'],['−1','im1']]));
+        v+=ui.note('Bitul 15 este bit de semn doar în interpretarea INT. 16#FFFF = −1 (INT) = 65 535 (UINT).','');
+      }
+      if(L===3){
+        let vv;try{vv=BigInt(S.large||'0')}catch(e){vv=0n}
+        const raw=BigInt.asUintN(32,vv),si=BigInt.asIntN(32,vv);
+        type='DINT / UDINT';val=String(vv);bits='32';range='−2³¹ … 2³²−1';
+        const inD=vv>=-2147483648n&&vv<=2147483647n,inU=vv>=0n&&vv<=4294967295n;
+        v=`<p class="big-lbl">Reprezentare pe 32 de biți (4 bytes)</p>`+grid(raw,32,{sign:true})+ro([['HEX','16#'+raw.toString(16).toUpperCase().padStart(8,'0')],['DINT',si.toString()],['UDINT',raw.toString()],['Încape în',inD&&inU?'DINT și UDINT':inD?'doar DINT':inU?'doar UDINT':'niciunul']]);
+        v+=ui.note(inD&&inU?'Valoarea încape în ambele tipuri.':'<b>Depășire:</b> afișăm reinterpretarea pe 32 de biți (wrap-around). Un PLC real poate semnala eroare.',inD||inU?(inD&&inU?'':'warn'):'bad');
+        c=ui.ctl('Valoare întreagă',`<input class="inp" inputmode="numeric" value="${S.large}" data-r="large" aria-label="Valoare întreagă">`)+ui.ctl('Valori rapide',B([['DINT max','dmax'],['DINT max + 1','dover'],['UDINT max','umax'],['UDINT max + 1','uover'],['−1','dm1']]));
+      }
+      if(L===4){
+        let a=Number(S.real);if(!Number.isFinite(a))a=0;
+        const dv=new DataView(new ArrayBuffer(4));dv.setFloat32(0,a);const w=dv.getUint32(0),f=dv.getFloat32(0);
+        const sign=w>>>31,exp=(w>>>23)&0xFF,frac=w&0x7FFFFF;
+        type='REAL';val=String(a);bits='32';range='≈ ±3,4·10³⁸';
+        v=`<p class="big-lbl">IEEE 754 binary32 · 1 bit semn · 8 biți exponent · 23 biți fracție</p>`+grid(w,32,{real:true})+`<div class="keylegend"><span><i style="background:var(--warn)"></i>semn = ${sign}</span><span><i style="background:var(--accent)"></i>exponent = ${exp} (2^${exp-127})</span><span><i style="background:var(--off)"></i>fracție = 16#${frac.toString(16).toUpperCase()}</span></div>`;
+        v+=ro([['Introdus',String(a)],['Stocat ca REAL',f.toPrecision(9)],['HEX','16#'+w.toString(16).toUpperCase().padStart(8,'0')],['Eroare de rotunjire',(f-a).toExponential(3)]]);
+        v+=ui.note('0,1 se stochează aproximativ ca 0,100000001. După calcule, compară valorile REAL cu o toleranță, nu cu egalitate exactă.','');
+        c=ui.ctl('Număr REAL',`<input class="inp" type="number" step="any" value="${S.real}" data-r="real" aria-label="Număr real">`)+ui.ctl('Valori rapide',B([['0.1','r01'],['1/3','r13'],['1','r1'],['2','r2'],['12345678','rbig'],['−2.5','rneg']]));
+      }
+      if(L===5){
+        const ms=Math.max(0,Math.trunc(S.ms)),mn=Math.floor(ms/60000),sc=Math.floor(ms%60000/1000),r=ms%1000;
+        const lit='T#'+(mn?mn+'m':'')+(sc?sc+'s':'')+(r||!ms?r+'ms':'');
+        type='TIME';val=lit;bits='32';range='ms';
+        const pct=ms?Math.min(100,S.et/ms*100):0;
+        v=`<p class="big-lbl">Temporizator TON cu PT = ${lit}</p><div class="ro" style="margin-top:0"><div><small>PT · preset</small><b>${lit}</b></div><div><small>ET · scurs</small><b>T#${(S.et/1000).toFixed(1)}s</b></div><div><small>Q</small><b style="color:${S.et>=ms&&ms?'var(--on)':'var(--muted)'}">${S.et>=ms&&ms?'TRUE':'FALSE'}</b></div></div><div class="meter2"><span style="width:${pct}%"></span></div>`;
+        v+=ro([['Literal TIME',lit],['Milisecunde',ms],['Secunde',(ms/1000).toFixed(3)],['Minute · s · ms',`${mn} · ${sc} · ${r}`]]);
+        c=ui.ctl('Durată (ms)',`<input class="inp" type="number" min="0" max="600000" step="100" value="${S.ms}" data-r="ms" aria-label="Durată în milisecunde">`)+ui.ctl('Valori rapide',B([['T#500ms','t500'],['T#2s500ms','t2500'],['T#5s','t5000'],['T#1m','t60000']]))+ui.ctl('Temporizator',`<button type="button" class="btn big ${S.run?'on':''}" data-a="run">${S.run?'IN = 1 · apasă ca să oprești':'IN = 0 · apasă ca să pornești'}</button>`);
+      }
+      if(L===6){
+        const pct=S.raw/27648*100;
+        type='INT → REAL';val=S.raw+' → '+pct.toFixed(2)+' %';bits='16 → 32';range='0…27648';
+        let s=`<rect x="14" y="40" width="170" height="80" rx="10" class="box"/><text class="t-s" x="30" y="64">%IW64 · INT</text><text class="t-mono t-acc" x="30" y="96" style="font-size:20px">${S.raw}</text>`;
+        s+=K.w([[184,80],[234,80]],'on')+`<rect x="234" y="40" width="170" height="80" rx="10" class="box"/><text class="t-s" x="250" y="64">NORM_X → REAL</text><text class="t-mono" x="250" y="96" style="font-size:20px">${(S.raw/27648).toFixed(4)}</text>`;
+        s+=K.w([[404,80],[454,80]],'on')+`<rect x="454" y="40" width="190" height="80" rx="10" class="box on"/><text class="t-s" x="470" y="64">SCALE_X → °C</text><text class="t-mono t-on" x="470" y="96" style="font-size:20px">${(pct-20).toFixed(2)} °C</text>`;
+        v=`<div class="stage">${K.svg(660,160,s,'Lanțul de scalare INT → REAL → temperatură')}</div><div class="meter2"><span style="width:${Math.max(0,Math.min(100,pct))}%"></span></div>`+ro([['RAW · INT',S.raw],['REAL %',pct.toFixed(3)+' %'],['T (−20…80 °C)',(pct-20).toFixed(2)+' °C'],['Formula',`${S.raw} / 27648 · 100`]]);
+        c=`<div class="ctl"><div class="ctl-l"><span>Valoare brută</span><b data-r="rawl">${S.raw}</b></div><input type="range" min="0" max="27648" step="1" value="${S.raw}" data-r="raw" aria-label="Valoare brută"></div>`+ui.ctl('Valori rapide',B([['0 %','w0'],['25 %','w25'],['50 %','w50'],['100 %','w100']]));
+      }
+      $('kpis').innerHTML=ui.kpi('Tip de date',type,'acc')+ui.kpi('Valoare',val)+ui.kpi('Biți',bits)+ui.kpi('Domeniu',range);
+      $('sub').textContent=lessons[L].lead;$('chip').textContent=type;
+      $('viz').innerHTML=v;
+      if(skipCtl){const l=ctx.lab.querySelector('[data-r="rawl"]');if(l)l.textContent=S.raw;return}
+      $('ctl').innerHTML=c;
+    }
+    function act(a){
+      const m={flag:()=>S.flag=!S.flag,zero:()=>S.bits=0,ones:()=>S.bits=S.word?65535:255,h80:()=>S.bits=0x80,h81:()=>S.bits=0x81,ffff:()=>S.num=65535,h8000:()=>S.num=32768,i32767:()=>S.num=32767,im1:()=>S.num=-1,
+        dmax:()=>S.large='2147483647',dover:()=>S.large='2147483648',umax:()=>S.large='4294967295',uover:()=>S.large='4294967296',dm1:()=>S.large='-1',
+        r01:()=>S.real='0.1',r13:()=>S.real=String(1/3),r1:()=>S.real='1',r2:()=>S.real='2',rbig:()=>S.real='12345678',rneg:()=>S.real='-2.5',
+        t500:()=>S.ms=500,t2500:()=>S.ms=2500,t5000:()=>S.ms=5000,t60000:()=>S.ms=60000,
+        w0:()=>S.raw=0,w25:()=>S.raw=6912,w50:()=>S.raw=13824,w100:()=>S.raw=27648,
+        run:()=>{S.run=!S.run;if(S.run){S.et=0;clearInterval(timer);const t0=performance.now();timer=setInterval(()=>{S.et=Math.min(S.ms,performance.now()-t0);draw(true);if(S.et>=S.ms){clearInterval(timer);timer=null}},100)}else{clearInterval(timer);timer=null;S.et=0}}};
+      if(m[a])m[a]();draw();
+    }
+    ctx.lab.addEventListener('click',e=>{
+      const b=e.target.closest('[data-a],[data-bit],[data-set],[data-hit]');if(!b)return;
+      if(b.dataset.hit==='flag'){act('flag');return}
+      if(b.dataset.bit!==undefined){S.bits^=(1<<+b.dataset.bit);draw();return}
+      if(b.dataset.set){const k=b.dataset.set;if(k==='word')S.word=b.dataset.v==='1';if(k==='signed')S.signed=b.dataset.v==='1';draw();return}
+      act(b.dataset.a);
+    });
+    ctx.lab.addEventListener('change',e=>{
+      const r=e.target.closest('[data-r]');if(!r)return;const k=r.dataset.r;
+      if(k==='num')S.num=Math.trunc(Number(r.value)||0);
+      if(k==='large')S.large=/^-?\d+$/.test(r.value.trim())?r.value.trim():'0';
+      if(k==='real')S.real=r.value;
+      if(k==='ms')S.ms=Math.max(0,Math.min(600000,Math.trunc(Number(r.value)||0)));
+      draw();
+    });
+    ctx.lab.addEventListener('input',e=>{
+      const r=e.target.closest('[data-r="raw"]');if(!r)return;S.raw=+r.value;draw(true);
+    });
+    ctx.lab.addEventListener('keydown',e=>{const h=e.target.closest('[data-hit]');if(h&&(e.key==='Enter'||e.key===' ')){e.preventDefault();act('flag')}});
+    return {show(i){L=i;clearInterval(timer);timer=null;S.run=false;S.et=0;draw()}};
+  }
+});
+})();
+</script>
+</body>
+</html>
