@@ -10,7 +10,8 @@ const MODULES=[
   {num:5,file:'Modul_05.html',title:'Conversie analog–digitală',sub:'Senzori, scalare EU ⇄ counts, erori'},
   {num:6,file:'Modul_06.html',title:'Programare Ladder',sub:'Contacte, bobine, TON, CTU, editor'},
   {num:7,file:'Modul_07.html',title:'Programe Ladder tipice',sub:'Temperatură, presiune, ventilație, pompe'},
-  {num:8,file:'Modul_08.html',title:'Foraj și rezervor',sub:'Studiu de caz complet: proces → program'}
+  {num:8,file:'Modul_08.html',title:'Foraj și rezervor',sub:'Studiu de caz complet: proces → program'},
+  {num:9,file:'Modul_09.html',title:'Atelier: cablare și Ladder',sub:'Configurare S7-1200, cablare I/O, forță, program'}
 ];
 
 const store={

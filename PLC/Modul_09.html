@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PLC LAB — Modul 09 · Atelier: cablare și Ladder</title>
+<script>try{var t=JSON.parse(localStorage.getItem('plclab_theme'));if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+<link rel="stylesheet" href="assets/katex/katex.min.css">
+<link rel="stylesheet" href="assets/plclab.css">
+<link rel="stylesheet" href="assets/plcsim.css">
+<style>
+.ws-top{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
+@media(max-width:1200px){.ws-top{grid-template-columns:1fr}}
+.pal-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px}
+.pal-2{display:grid;grid-template-columns:1fr 1fr;gap:18px}@media(max-width:900px){.pal-2{grid-template-columns:1fr}}
+.wstage svg{min-width:900px}
+.pal-h{font-size:10.5px;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:12px 0 6px}
+.pi{display:flex;align-items:center;gap:8px;padding:7px 8px;border:1px solid var(--line);border-radius:10px;background:var(--panel);font-size:12.5px;font-weight:650;line-height:1.2;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none;text-align:left;color:var(--ink)}
+.pi:hover{border-color:var(--accent-line)}
+.pi.armed{border-color:var(--accent);background:var(--accent-soft);box-shadow:0 0 0 2px var(--accent-soft)}
+.pi svg{flex:none;width:28px;height:28px}
+.ghost{position:fixed;z-index:999;pointer-events:none;padding:7px 10px;border-radius:10px;background:var(--panel);border:2px solid var(--accent);font-size:12.5px;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,.25);transform:translate(-50%,-120%)}
+.slot-r{fill:transparent;stroke:var(--line2);stroke-dasharray:5 4;stroke-width:1.5}
+.slot-t{font-size:11.5px;fill:var(--faint)}
+.wsvg.drag-di .slot-di .slot-r,.wsvg.drag-do .slot-do .slot-r,.wsvg.arm-di .slot-di .slot-r,.wsvg.arm-do .slot-do .slot-r{stroke:var(--accent);fill:var(--accent-soft);stroke-dasharray:none;stroke-width:2}
+.wsvg .slot-di,.wsvg .slot-do{cursor:pointer}
+.wsvg [data-dev]{cursor:pointer}
+.wsvg [data-del]{cursor:pointer}
+.wsvg .hot .slot-r{stroke:var(--on)!important;fill:var(--on-soft)!important}
+.eq{width:100%;border-collapse:collapse;font-size:12.5px}
+.eq td{padding:4px 4px;border-bottom:1px solid var(--line);vertical-align:middle}
+.eq input{width:100%;min-width:0;font:650 12.5px var(--mono);padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)}
+.eq .a{font:600 11.5px var(--mono);color:var(--muted);white-space:nowrap}
+.eq button{border:0;background:transparent;color:var(--muted);font-size:16px;padding:2px 6px;border-radius:6px}
+.eq button:hover{color:var(--bad);background:var(--bad-soft)}
+.chk{display:grid;grid-template-columns:22px 1fr;gap:8px;align-items:start;font-size:12.5px;padding:5px 0}
+.chk i{width:20px;height:20px;border-radius:50%;border:2px solid var(--line2);display:grid;place-items:center;font:800 11px var(--font);font-style:normal;color:#fff}
+.chk.ok i{background:var(--on);border-color:var(--on)}
+.chk b{display:block;font-size:12.5px}
+.chk small{color:var(--muted)}
+.tb{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+.mrot{transform-box:fill-box;transform-origin:center}
+.mrot.on{animation:spin .7s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+.net-h .delnet{margin-left:auto;border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:7px;font-size:12px;padding:2px 8px}
+.net-h .delnet:hover{color:var(--bad);border-color:var(--bad)}
+.net-h{display:flex;align-items:center;gap:6px}
+</style>
+</head>
+<body>
+<noscript>Acest curs interactiv are nevoie de JavaScript.</noscript>
+<script src="assets/katex/katex.min.js"></script>
+<script src="assets/plclab.js"></script>
+<script src="assets/schema.js"></script>
+<script src="assets/plcsim.js"></script>
+<script>
+(function(){
+'use strict';
+const K=SCH;
+const {NO,NC,COIL}=PLCSim.L;
+const esc=PLCLab.esc;
+
+/* ===================== catalog de echipamente ===================== */
+const T={
+  btn_no:{io:'di',label:'Buton NO (START)',short:'Buton NO',prefix:'S',mode:'push'},
+  btn_nc:{io:'di',label:'Buton NC (STOP)',short:'Buton NC',prefix:'S',mode:'push',nc:true},
+  sw:{io:'di',label:'Comutator 2 poziții',short:'Comutator',prefix:'SA',mode:'toggle'},
+  ind:{io:'di',label:'Senzor inductiv PNP',short:'Inductiv PNP',prefix:'B',mode:'toggle'},
+  lim:{io:'di',label:'Limitator de cursă',short:'Limitator',prefix:'SQ',mode:'toggle'},
+  th:{io:'di',label:'Contact termic 95-96 (NC)',short:'Termic F',prefix:'F',mode:'thermal'},
+  lamp_g:{io:'do',label:'Lampă verde 24 V',short:'Lampă verde',prefix:'H',col:'#22c55e'},
+  lamp_r:{io:'do',label:'Lampă roșie 24 V',short:'Lampă roșie',prefix:'H',col:'#ef4444'},
+  lamp_y:{io:'do',label:'Lampă galbenă 24 V',short:'Lampă galbenă',prefix:'H',col:'#f5b301'},
+  motor:{io:'do',label:'Contactor KM + motor 3~',short:'Motor 3~',prefix:'KM'},
+  relay:{io:'do',label:'Releu intermediar 24 V',short:'Releu K',prefix:'K'},
+  valve:{io:'do',label:'Electrovalvă 24 V',short:'Electrovalvă',prefix:'Y'},
+  buzzer:{io:'do',label:'Hupă / sirenă 24 V',short:'Hupă',prefix:'HA'}
+};
+function icon(type,on,sz){
+  const s=sz||28,c=s/2;let g='';
+  switch(type){
+    case 'btn_no':g=`<circle cx="${c}" cy="${c}" r="${c-2}" fill="#1e9e4a" stroke="#0b5" stroke-width="1.5"/><text x="${c}" y="${c+4}" text-anchor="middle" style="font:800 ${s*.38}px sans-serif;fill:#fff">I</text>`;break;
+    case 'btn_nc':g=`<circle cx="${c}" cy="${c}" r="${c-2}" fill="#d23b3b" stroke="#a11" stroke-width="1.5"/><text x="${c}" y="${c+4}" text-anchor="middle" style="font:800 ${s*.38}px sans-serif;fill:#fff">0</text>`;break;
+    case 'sw':g=`<circle cx="${c}" cy="${c}" r="${c-2}" fill="#3a4654" stroke="#222" stroke-width="1.5"/><rect x="${c-2.5}" y="4" width="5" height="${s-8}" rx="2" fill="#fff" transform="rotate(${on?40:-40} ${c} ${c})"/>`;break;
+    case 'ind':g=`<rect x="3" y="${c-6}" width="${s-9}" height="12" rx="2" fill="#7c8a99"/><rect x="${s-7}" y="${c-5}" width="5" height="10" rx="1" fill="#3a4654"/><circle cx="8" cy="${c}" r="2.6" fill="${on?'#f5b301':'#cfd6de'}"/>`;break;
+    case 'lim':g=`<rect x="5" y="${c-2}" width="${s-10}" height="${c}" rx="2" fill="#7c8a99"/><line x1="${c}" y1="${c}" x2="${c+6}" y2="5" stroke="#3a4654" stroke-width="2.5"/><circle cx="${c+6}" cy="5" r="3.5" fill="${on?'#f5b301':'#3a4654'}"/>`;break;
+    case 'th':g=`<rect x="3" y="4" width="${s-6}" height="${s-8}" rx="3" fill="#3a4654"/><path d="M7 ${c}h3l2-4 2 8 2-8 2 8 2-4h3" fill="none" stroke="${on?'#ef4444':'#fff'}" stroke-width="1.6"/>`;break;
+    case 'lamp_g':case 'lamp_r':case 'lamp_y':g=`<circle cx="${c}" cy="${c}" r="${c-3}" fill="${on?T[type].col:'var(--led-off)'}" stroke="var(--dev-line)" stroke-width="1.5"/><path d="M${c-5} ${c-5}l10 10M${c+5} ${c-5}l-10 10" stroke="${on?'#fff':'var(--dev-line)'}" stroke-width="1.5"/>`;break;
+    case 'motor':g=`<circle cx="${c}" cy="${c}" r="${c-3}" fill="var(--panel)" stroke="var(--dev-line)" stroke-width="2"/><text x="${c}" y="${c+1}" text-anchor="middle" style="font:800 ${s*.3}px sans-serif;fill:var(--ink)">M</text><text x="${c}" y="${c+s*.28}" text-anchor="middle" style="font:700 ${s*.2}px sans-serif;fill:var(--muted)">3~</text>`;break;
+    case 'relay':g=`<rect x="4" y="5" width="${s-8}" height="${s-10}" rx="3" fill="var(--panel)" stroke="var(--dev-line)" stroke-width="2"/><text x="${c}" y="${c+4}" text-anchor="middle" style="font:800 ${s*.34}px sans-serif;fill:var(--ink)">K</text>`;break;
+    case 'valve':g=`<path d="M4 ${c-7}L${c} ${c}L4 ${c+7}ZM${s-4} ${c-7}L${c} ${c}L${s-4} ${c+7}Z" fill="${on?'#38bdf8':'var(--panel)'}" stroke="var(--dev-line)" stroke-width="1.5"/><rect x="${c-5}" y="3" width="10" height="8" fill="var(--dev-line)"/>`;break;
+    case 'buzzer':g=`<path d="M6 ${c-5}h5l6-6v${s-10}l-6-6H6Z" fill="${on?'#a855f7':'var(--panel)'}" stroke="var(--dev-line)" stroke-width="1.5"/>${on?`<path d="M20 ${c-5}q4 5 0 10M23 ${c-8}q7 8 0 16" fill="none" stroke="#a855f7" stroke-width="1.6"/>`:''}`;break;
+  }
+  return `<svg viewBox="0 0 ${s} ${s}" width="${s}" height="${s}" aria-hidden="true">${g}</svg>`;
+}
+
+/* ===================== starea atelierului ===================== */
+const DI0=8,DO0=12;
+const addr=(io,ch)=>io==='di'?`%I${DI0+(ch>>3)}.${ch&7}`:`%Q${DO0+(ch>>3)}.${ch&7}`;
+const MEM=[...Array(8)].map((_,i)=>({name:'Mem'+(i+1),addr:`%M0.${i}`,comment:'bit de memorie'}));
+const W={devs:[],nets:[],uid:1};
+const st={armed:null,checks:new Set(),ev:{},prevQ:{}};
+const KEY='plclab_m09_ws';
+const strip=o=>JSON.parse(JSON.stringify(o,(k,v)=>k[0]==='$'?undefined:v));
+function save(){try{localStorage.setItem(KEY,JSON.stringify({devs:W.devs.map(d=>({id:d.id,type:d.type,ch:d.ch,name:d.name,motor:d.motor})),nets:strip(W.nets),uid:W.uid}))}catch(_){}}
+function newDev(type,ch,name){
+  const t=T[type],d={id:W.uid++,type,io:t.io,ch,name:name||uniqName(t.prefix),pressed:false,on:false,trip:false,qon:true,ang:0};
+  if(type==='th'){const m=W.devs.find(x=>x.type==='motor'&&!W.devs.some(y=>y.type==='th'&&y.motor===x.id));d.motor=m?m.id:null;if(m&&!name){const n=motorNo(m);const nm='F'+n;if(!W.devs.some(x=>x.name===nm))d.name=nm}}
+  return d;
+}
+function uniqName(p){let i=1;while(W.devs.some(d=>d.name===p+i))i++;return p+i}
+const motorNo=m=>W.devs.filter(x=>x.type==='motor').sort((a,b)=>a.ch-b.ch).indexOf(m)+1;
+const motorOf=d=>d.motor?W.devs.find(x=>x.id===d.motor):null;
+function signal(d){
+  if(d.type==='btn_no')return d.pressed;
+  if(d.type==='btn_nc')return !d.pressed;
+  if(d.type==='th'){const m=motorOf(d);return !(m?m.trip:d.trip)}
+  return d.on;
+}
+const devAt=(io,ch)=>W.devs.find(d=>d.io===io&&d.ch===ch);
+const G=(rows,out,title,comment)=>({title,comment,grid:{cols:5,rows:rows.map(r=>{const a=r.slice();while(a.length<5)a.push(null);return a}).concat([...Array(Math.max(0,3-rows.length))].map(()=>[null,null,null,null,null])),out}});
+function example(){
+  W.devs=[];W.uid=1;
+  const add=(type,ch,name)=>{const d=newDev(type,ch,name);W.devs.push(d);return d};
+  add('motor',0,'KM1');add('lamp_g',1,'H1');add('lamp_r',2,'H2');add('lamp_y',3,'H3');
+  add('btn_no',0,'S1');add('btn_nc',1,'S2');add('th',2,'F1');add('ind',3,'B1');
+  W.nets=[
+    G([[NO('S1'),NO('S2'),NO('F1')],[NO('KM1'),NO('S2'),NO('F1')]],COIL('KM1'),'Motor KM1: pornire / oprire cu automenținere','S2 este buton NC: în repaus intrarea e 1, deci în program se folosește contact NO. F1 (95-96) la fel.'),
+    G([[NO('KM1')]],COIL('H1'),'Lampa verde H1: motor în funcțiune'),
+    G([[NC('F1')]],COIL('H2'),'Lampa roșie H2: termicul F1 a declanșat'),
+    G([[NO('B1')]],COIL('H3'),'Lampa galbenă H3: piesă detectată de B1')
+  ];
+}
+function load(){
+  try{const o=JSON.parse(localStorage.getItem(KEY));if(o&&o.devs){W.devs=o.devs.map(d=>Object.assign({pressed:false,on:false,trip:false,qon:true,ang:0,io:T[d.type].io},d));W.nets=o.nets||[];W.uid=o.uid||W.devs.length+1;return}}catch(_){}
+  example();
+}
+
+/* ===================== schema de conexiuni ===================== */
+const RY=k=>112+k*40,HW=800;
+function contactSym(x,y,closed,nc){
+  // contact orizontal între x și x+44
+  let s=`<line x1="${x}" y1="${y}" x2="${x+12}" y2="${y}" class="wire ${closed?'on':''}"/><line x1="${x+32}" y1="${y}" x2="${x+44}" y2="${y}" class="wire ${closed?'on':''}"/>`;
+  s+=`<line x1="${x+12}" y1="${y}" x2="${x+33}" y2="${closed?y:y-11}" stroke="${closed?'var(--on)':'var(--ink2)'}" stroke-width="2.6" stroke-linecap="round"/>`;
+  if(nc)s+=`<line x1="${x+32}" y1="${y}" x2="${x+32}" y2="${y-12}" stroke="var(--ink2)" stroke-width="2"/>`;
+  return s;
+}
+function wiring(){
+  const sim=W.sim,tags=sim?sim.sim.tags:{};
+  let s='';
+  // magistrale 24 V
+  s+=`<line x1="22" y1="44" x2="940" y2="44" stroke="var(--supply)" stroke-width="3"/><line x1="22" y1="44" x2="22" y2="${RY(15)+10}" stroke="var(--supply)" stroke-width="3"/>`;
+  s+=`<line x1="42" y1="${HW-14}" x2="972" y2="${HW-14}" stroke="var(--ret)" stroke-width="3"/><line x1="42" y1="70" x2="42" y2="${HW-14}" stroke="var(--ret)" stroke-width="3"/><line x1="972" y1="90" x2="972" y2="${HW-14}" stroke="var(--ret)" stroke-width="3"/>`;
+  s+=`<rect x="22" y="8" width="150" height="26" rx="6" fill="var(--panel)" stroke="var(--dev-line)"/><text class="t-b" x="97" y="26" text-anchor="middle">G1 · 24 V DC</text>`;
+  s+=`<text class="t-s" x="180" y="40" style="fill:var(--supply);font-weight:700">L+</text><text class="t-s" x="48" y="${HW-20}" style="fill:var(--ret);font-weight:700">M</text>`;
+  // modulul DI
+  s+=`<rect x="318" y="62" width="92" height="${RY(15)-40}" rx="8" fill="var(--dev)" stroke="var(--dev-line)" stroke-width="2"/><text class="t-b" x="364" y="80" text-anchor="middle">SM 1221</text><text class="t-s" x="364" y="94" text-anchor="middle" style="font-size:10px">DI16 · 24 V DC</text>`;
+  s+=`<rect x="590" y="62" width="92" height="${RY(15)-40}" rx="8" fill="var(--dev)" stroke="var(--dev-line)" stroke-width="2"/><text class="t-b" x="636" y="80" text-anchor="middle">SM 1222</text><text class="t-s" x="636" y="94" text-anchor="middle" style="font-size:10px">DQ16 · releu</text>`;
+  // CPU
+  const run=sim&&sim.sim.run;
+  s+=`<rect x="440" y="62" width="120" height="${RY(15)-40}" rx="8" fill="var(--dev)" stroke="var(--dev-line)" stroke-width="2"/><text class="t-b" x="500" y="84" text-anchor="middle">CPU 1214C</text><text class="t-s" x="500" y="100" text-anchor="middle">DC/DC/DC</text>`;
+  s+=`<circle cx="470" cy="126" r="6" class="ledc ${run?'on':''}"/><text class="t-s" x="482" y="130">RUN</text><circle cx="470" cy="146" r="6" fill="${run?'var(--led-off)':'#f5b301'}"/><text class="t-s" x="482" y="150">STOP</text>`;
+  s+=`<text class="t-s" x="500" y="190" text-anchor="middle">magistrală</text><text class="t-s" x="500" y="204" text-anchor="middle">internă</text><path d="M412 230H438M562 230H588" stroke="var(--accent)" stroke-width="3"/><path d="M432 224l6 6-6 6M582 224l6 6-6 6" fill="none" stroke="var(--accent)" stroke-width="2"/>`;
+  s+=`<text class="t-s" x="500" y="300" text-anchor="middle">PLC_1</text><text class="t-s" x="500" y="318" text-anchor="middle">${run?'execută OB1':'în STOP'}</text>`;
+  // 1M pentru DI și 1L/2L pentru DQ
+  s+=`<circle cx="318" cy="${RY(15)+12}" r="4" class="node"/><text class="t-s" x="326" y="${RY(15)+16}">1M</text><line x1="318" y1="${RY(15)+12}" x2="300" y2="${RY(15)+12}" stroke="var(--ret)" stroke-width="2.5"/><line x1="300" y1="${RY(15)+12}" x2="300" y2="${HW-14}" stroke="var(--ret)" stroke-width="2.5"/>`;
+  s+=`<text class="t-s" x="646" y="58" style="fill:var(--supply);font-weight:700;font-size:10.5px">1L · 2L</text><line x1="636" y1="44" x2="636" y2="62" stroke="var(--supply)" stroke-width="2.5"/>`;
+  for(let k=0;k<16;k++){
+    const y=RY(k);
+    // ---- intrări ----
+    const di=devAt('di',k),a=addr('di',k),tv=di&&tags[di.name]?!!tags[di.name].value:false,sig=di?signal(di):false;
+    s+=`<circle cx="318" cy="${y}" r="4" class="node"/><text class="t-mono" x="${334}" y="${y+4}" style="font-size:11px">${a}</text><circle cx="398" cy="${y}" r="4.5" class="ledc ${sig?'on':''}"/>`;
+    if(di){
+      const t=T[di.type];
+      s+=`<g data-dev="${di.id}">`;
+      if(di.type==='ind'){
+        s+=`<line x1="22" y1="${y}" x2="72" y2="${y}" stroke="#8b5a2b" stroke-width="2.5"/>`;
+        s+=`<rect x="72" y="${y-11}" width="56" height="22" rx="4" fill="var(--panel)" stroke="var(--dev-line)" stroke-width="1.5"/><circle cx="82" cy="${y}" r="4" fill="${di.on?'#f5b301':'var(--led-off)'}"/><text class="t-s" x="104" y="${y+4}" text-anchor="middle" style="font-size:10px;font-weight:700">PNP</text>`;
+        s+=`<path d="M100 ${y+11}V${y+16}H42" fill="none" stroke="var(--ret)" stroke-width="2"/>`;
+        s+=`<line x1="128" y1="${y}" x2="318" y2="${y}" class="wire ${sig?'on':''}" style="stroke-width:2.5"/>`;
+        s+=`<text class="t-s" x="150" y="${y-5}" style="font-size:10px">BN · BU · BK</text>`;
+      }else{
+        const cl=sig;
+        s+=`<line x1="22" y1="${y}" x2="104" y2="${y}" class="wire on" style="stroke-width:2.5;stroke:var(--supply)"/>`+contactSym(104,y,cl,di.type==='btn_nc'||di.type==='th');
+        s+=`<line x1="148" y1="${y}" x2="318" y2="${y}" class="wire ${cl?'on':''}" style="stroke-width:2.5"/>`;
+      }
+      s+=`<g transform="translate(176 ${y-15})">${icon(di.type,di.type==='th'?!sig:di.type==='btn_no'||di.type==='btn_nc'?di.pressed:di.on,30)}</g>`;
+      s+=`<text class="t-b" x="212" y="${y-3}" style="font-size:12.5px">${esc(di.name)}</text><text class="t-s" x="212" y="${y+11}" style="font-size:10.5px">${t.short}${di.type==='th'&&motorOf(di)?' · '+esc(motorOf(di).name):''}</text>`;
+      s+=`<rect x="60" y="${y-18}" width="236" height="36" fill="transparent"/></g>`;
+      s+=`<g data-del="${di.id}"><circle cx="304" cy="${y-12}" r="7" fill="var(--panel)" stroke="var(--line2)"/><text x="304" y="${y-8.5}" text-anchor="middle" style="font:700 11px sans-serif;fill:var(--muted)">×</text></g>`;
+    }else{
+      s+=`<g class="slot-di" data-slot="di,${k}"><rect class="slot-r" x="62" y="${y-15}" width="234" height="30" rx="7"/><text class="slot-t" x="179" y="${y+4}" text-anchor="middle">liber · trage aici o intrare</text></g><line x1="296" y1="${y}" x2="318" y2="${y}" stroke="var(--line2)" stroke-width="1.5"/>`;
+    }
+    // ---- ieșiri ----
+    const dq=devAt('do',k),aq=addr('do',k),qv=dq&&tags[dq.name]?!!tags[dq.name].field:false;
+    s+=`<circle cx="682" cy="${y}" r="4" class="node"/><text class="t-mono" x="${602}" y="${y+4}" style="font-size:11px">${aq}</text><circle cx="${666}" cy="${y}" r="4.5" class="ledc ${qv?'on':''}"/>`;
+    if(dq){
+      const t=T[dq.type];
+      s+=`<g data-dev="${dq.id}"><line x1="682" y1="${y}" x2="760" y2="${y}" class="wire ${qv?'on':''}" style="stroke-width:2.5"/>`;
+      if(dq.type.startsWith('lamp'))s+=`<circle cx="776" cy="${y}" r="13" fill="${qv?t.col:'var(--panel)'}" stroke="var(--dev-line)" stroke-width="2"${qv?` style="filter:drop-shadow(0 0 6px ${t.col})"`:''}/><path d="M767 ${y-9}l18 18M785 ${y-9}l-18 18" stroke="${qv?'#fff':'var(--dev-line)'}" stroke-width="1.6"/>`;
+      else{s+=`<rect x="760" y="${y-10}" width="34" height="20" rx="2" fill="${qv?'var(--on-soft)':'var(--panel)'}" stroke="${qv?'var(--on)':'var(--dev-line)'}" stroke-width="2"/><text class="t-s" x="777" y="${y+4}" text-anchor="middle" style="font-size:9.5px;font-weight:700">A1 A2</text>`;}
+      s+=`<line x1="${dq.type.startsWith('lamp')?789:794}" y1="${y}" x2="972" y2="${y}" class="wire ${qv?'on':''}" style="stroke-width:2.5;stroke:${qv?'var(--ret)':''}"/>`;
+      s+=`<g transform="translate(806 ${y-15})">${icon(dq.type,qv||(dq.type==='motor'&&motorRun(dq)),30)}</g>`;
+      s+=`<text class="t-b" x="842" y="${y-3}" style="font-size:12.5px">${esc(dq.name)}</text><text class="t-s" x="842" y="${y+11}" style="font-size:10.5px">${t.short}${dq.type==='motor'?' → forță':''}</text>`;
+      s+=`<rect x="700" y="${y-18}" width="240" height="36" fill="transparent"/></g>`;
+      s+=`<g data-del="${dq.id}"><circle cx="952" cy="${y-12}" r="7" fill="var(--panel)" stroke="var(--line2)"/><text x="952" y="${y-8.5}" text-anchor="middle" style="font:700 11px sans-serif;fill:var(--muted)">×</text></g>`;
+    }else{
+      s+=`<line x1="682" y1="${y}" x2="704" y2="${y}" stroke="var(--line2)" stroke-width="1.5"/><g class="slot-do" data-slot="do,${k}"><rect class="slot-r" x="704" y="${y-15}" width="236" height="30" rx="7"/><text class="slot-t" x="822" y="${y+4}" text-anchor="middle">liber · trage aici o ieșire</text></g>`;
+    }
+  }
+  return `<svg class="sch wsvg ${st.armed?'arm-'+T[st.armed].io:''}" id="wsvg" viewBox="0 0 990 ${HW}" width="990" height="${HW}" role="img" aria-label="Schema de conexiuni: alimentare 24 V, modul de intrări SM 1221, CPU 1214C, modul de ieșiri pe releu SM 1222">${s}</svg>`;
+}
+
+/* ===================== schema de forță ===================== */
+const motorRun=m=>{const t=W.sim&&W.sim.sim.tags[m.name];return !!(t&&t.field)&&m.qon};
+function power(){
+  const ms=W.devs.filter(d=>d.type==='motor').sort((a,b)=>a.ch-b.ch);
+  if(!ms.length)return `<p class="cap" style="margin:0">Nu există niciun motor. Trage un „Motor 3~” pe o ieșire: aici apare circuitul lui de forță (disjunctor Q, contactor KM, releu termic F, motor M).</p>`;
+  const n=ms.length,Wd=Math.max(760,120+n*230),H=360;
+  let s='';
+  ['L1','L2','L3'].forEach((l,i)=>{const y=28+i*16;s+=`<line x1="60" y1="${y}" x2="${Wd-20}" y2="${y}" stroke="${['#8b5a2b','#222','#888'][i]}" stroke-width="3"/><text class="t-b" x="20" y="${y+5}">${l}</text>`});
+  s+=`<line x1="60" y1="${28+3*16}" x2="${Wd-20}" y2="${28+3*16}" stroke="#16a34a" stroke-width="2.5" stroke-dasharray="10 5"/><text class="t-b" x="20" y="${28+3*16+5}" style="fill:#16a34a">PE</text>`;
+  s+=`<text class="t-s" x="${Wd-20}" y="16" text-anchor="end">3 × 400 V AC, 50 Hz</text>`;
+  ms.forEach((m,i)=>{
+    const x0=140+i*230,km=!!(W.sim&&W.sim.sim.tags[m.name]&&W.sim.sim.tags[m.name].field),run=km&&m.qon,no=motorNo(m),thd=W.devs.find(d=>d.type==='th'&&d.motor===m.id);
+    for(let p=0;p<3;p++){
+      const x=x0+p*22,yb=28+p*16,e1=m.qon,e2=run;
+      s+=`<circle cx="${x}" cy="${yb}" r="3.5" fill="var(--ink)"/><line x1="${x}" y1="${yb}" x2="${x}" y2="96" class="wire on" style="stroke-width:2.5"/>`;
+      // Q
+      s+=`<line x1="${x}" y1="96" x2="${x}" y2="104" class="wire ${e1?'on':''}" style="stroke-width:2.5"/><line x1="${x}" y1="104" x2="${m.qon?x:x-9}" y2="124" stroke="var(--ink2)" stroke-width="2.4"/><line x1="${x}" y1="124" x2="${x}" y2="160" class="wire ${e1?'on':''}" style="stroke-width:2.5"/>`;
+      // KM
+      s+=`<line x1="${x}" y1="160" x2="${km?x:x-9}" y2="180" stroke="var(--ink2)" stroke-width="2.4"/><line x1="${x}" y1="180" x2="${x}" y2="206" class="wire ${e2?'on':''}" style="stroke-width:2.5"/>`;
+      // F
+      s+=`<path d="M${x} 206v4h-5v8h10v8h-5v4" fill="none" stroke="${m.trip?'var(--bad)':'var(--ink2)'}" stroke-width="2"/><line x1="${x}" y1="230" x2="${x}" y2="${262-(p===1?0:6)}" class="wire ${e2?'on':''}" style="stroke-width:2.5"/>`;
+    }
+    s+=`<g data-q="${m.id}" style="cursor:pointer"><rect x="${x0-16}" y="98" width="76" height="32" rx="4" fill="transparent" stroke="var(--line2)" stroke-dasharray="4 3"/><text class="t-b" x="${x0+66}" y="116">Q${no}</text><text class="t-s" x="${x0+66}" y="130">${m.qon?'închis':'deschis'}</text></g>`;
+    s+=`<line x1="${x0-12}" y1="170" x2="${x0+56}" y2="170" stroke="var(--ink2)" stroke-dasharray="3 3"/><text class="t-b" x="${x0+66}" y="174">${esc(m.name)}</text><text class="t-s" x="${x0+66}" y="188">${km?'anclanșat':'declanșat'}</text>`;
+    s+=`<g data-f="${m.id}" style="cursor:pointer"><rect x="${x0-14}" y="202" width="72" height="32" rx="4" fill="${m.trip?'var(--bad-soft)':'transparent'}" stroke="${m.trip?'var(--bad)':'var(--line2)'}" stroke-dasharray="4 3"/><text class="t-b" x="${x0+66}" y="216">${thd?esc(thd.name):'F'+no}</text><text class="t-s" x="${x0+66}" y="230" style="${m.trip?'fill:var(--bad);font-weight:700':''}">${m.trip?'DECLANȘAT':'clic = suprasarcină'}</text></g>`;
+    s+=`<circle cx="${x0+22}" cy="292" r="32" fill="var(--panel)" stroke="${run?'var(--on)':'var(--dev-line)'}" stroke-width="2.5"/><g class="mrot ${run?'on':''}"><path d="M${x0+22} 268v8M${x0+22} 308v8M${x0-2} 292h8M${x0+38} 292h8" stroke="var(--faint)" stroke-width="2"/></g><text class="t-b" x="${x0+22}" y="292" text-anchor="middle">M${no}</text><text class="t-s" x="${x0+22}" y="306" text-anchor="middle">3~</text>`;
+    s+=`<text class="t-s" x="${x0+22}" y="342" text-anchor="middle" style="${run?'fill:var(--on);font-weight:700':''}">${run?'în funcțiune':'oprit'}${!thd?' · 95-96 necablat':''}</text>`;
+    if(run&&m.trip)s+=`<rect x="${x0-40}" y="246" width="124" height="16" rx="4" fill="var(--bad)"/><text x="${x0+22}" y="258" text-anchor="middle" style="font:700 10.5px sans-serif;fill:#fff">merge suprasolicitat!</text>`;
+  });
+  return `<div class="stage" style="max-width:${Wd}px">${K.svg(Wd,H,s,'Schema de forță: disjunctoare, contactoare, relee termice și motoare')}</div><p class="cap">Clic pe Q pentru a deschide sau închide disjunctorul, clic pe F pentru a simula o suprasarcină. Releul termic nu întrerupe singur circuitul de forță: el deschide contactul 95-96, iar programul trebuie să oprească contactorul.</p>`;
+}
+
+/* ===================== provocări ===================== */
+const CH=[
+  {id:'run',t:'Pornește un motor',d:'Un contactor KM anclanșează din program.'},
+  {id:'latch',t:'Automenținere',d:'Motorul rămâne pornit după ce eliberezi butonul START.'},
+  {id:'stop',t:'STOP oprește motorul',d:'Apăsarea unui buton NC oprește un motor pornit.'},
+  {id:'therm',t:'Protecție termică',d:'Declanșarea lui F oprește motorul prin contactul 95-96.'},
+  {id:'sens',t:'Senzor → ieșire',d:'Un senzor inductiv comandă o ieșire (lampă, valvă etc.).'}
+];
+function observe(){
+  const sim=W.sim;if(!sim)return;const tg=sim.sim.tags,now=performance.now();
+  W.devs.forEach(d=>{
+    if(d.io==='do'){const q=!!(tg[d.name]&&tg[d.name].field),p=!!st.prevQ[d.id];
+      if(q&&!p)st.ev['up'+d.id]=now;
+      if(d.type==='motor'){
+        if(q)st.checks.add('run');
+        if(q&&!W.devs.some(x=>x.type==='btn_no'&&x.pressed)&&st.ev['up'+d.id]&&now-st.ev['up'+d.id]>800)st.checks.add('latch');
+        if(p&&!q){if(W.devs.some(x=>x.type==='btn_nc'&&x.pressed))st.checks.add('stop');if(d.trip&&W.devs.some(x=>x.type==='th'&&x.motor===d.id))st.checks.add('therm')}
+      }
+      st.prevQ[d.id]=q;
+    }
+    if(d.type==='ind'){const v=d.on,p=!!st.prevQ['i'+d.id];if(v!==p)st.ev.ind=now;st.prevQ['i'+d.id]=v}
+  });
+  if(st.ev.ind&&W.devs.some(d=>d.io==='do'&&st.ev['up'+d.id]&&Math.abs(st.ev['up'+d.id]-st.ev.ind)<400))st.checks.add('sens');
+}
+
+/* ===================== lecții ===================== */
+const lessons=[
+  {nav:'Configurația hardware',sub:'CPU · DI16 · DQ16',kicker:'Atelier · pasul 1',title:'Un PLC real: CPU 1214C, modul de intrări și modul de ieșiri pe releu',lead:'Atelierul folosește o configurație S7-1200: CPU 1214C DC/DC/DC, SM 1221 cu 16 intrări digitale și SM 1222 cu 16 ieșiri pe releu.',tag:'Configurare',
+   theory:['Modulele de semnal se montează în dreapta CPU-ului și comunică prin magistrala internă. În TIA Portal, fiecare modul primește automat o zonă de adrese: aici intrările sunt %I8.0…%I9.7, iar ieșirile %Q12.0…%Q13.7 (adresele implicite pentru sloturile 2 și 3, modificabile în proprietățile modulului).','Adresa unui canal are forma %I octet.bit: %I8.3 este bitul 3 din octetul 8. Un modul de 16 canale ocupă doi octeți.','Fiecare echipament tras pe un canal devine automat o variabilă în tabelul PLC (de exemplu "S1" la %I8.0), pe care o poți folosi apoi în Ladder.'],
+   steps:['Identifică pe schemă adresele primului și ultimului canal ale fiecărui modul.','Trage un „Buton NO” pe un canal liber de intrare și urmărește noua variabilă în tabelul de urmărire.','Redenumește echipamentul din lista din dreapta.'],
+   q:'Un modul DI16 are adresa de început %I8.0. Ce adresă are canalul 11?',a:['%I8.11','%I9.3','%I11.0'],ok:1,why:'Canalele 0–7 sunt în octetul 8, canalele 8–15 în octetul 9; canalul 11 este bitul 3 din octetul 9.'},
+  {nav:'Cablarea intrărilor',sub:'PNP · NO / NC · 1M',kicker:'Atelier · pasul 2',title:'Cablarea intrărilor: contacte, senzori PNP și butoane STOP',lead:'Contactele se leagă între L+ și borna de intrare; senzorul inductiv PNP are trei fire. Borna comună 1M a modulului se leagă la M.',tag:'Intrări 24 V DC',
+   theory:['Un modul de intrări „sink” citește 1 când la bornă ajunge +24 V față de 1M. Un contact (buton, limitator) se cablează între L+ și intrare. Un senzor PNP are trei fire: maro (BN) la L+, albastru (BU) la M, negru (BK) la intrare. Când detectează metal, comută +24 V pe firul negru.','Butonul STOP se cablează cu contact NC: în repaus intrarea este 1, iar apăsarea o face 0. Dacă un fir se rupe, efectul este același ca la apăsarea STOP: mașina se oprește (principiul de siguranță la întrerupere). Contactul 95-96 al releului termic este tot NC, din același motiv.','Atenție: un buton NC apare în program ca contact NO (| |), pentru că semnalul lui „normal” este 1.'],
+   steps:['Apasă S1 și S2 direct pe schemă: urmărește LED-ul canalului și contactul din Ladder.','Clic pe senzorul B1 ca să aduci o piesă metalică în fața lui.','Adaugă un limitator de cursă și folosește-l într-o rețea nouă.'],
+   q:'De ce butonul STOP se cablează cu contact NC?',a:['Ca ruperea unui fir să oprească mașina, la fel ca apăsarea butonului','Pentru că butoanele NO nu există în roșu','Ca intrarea să consume mai puțin curent'],ok:0,why:'Cu NC, orice întrerupere a circuitului duce intrarea în 0, adică în starea sigură.'},
+  {nav:'Ieșiri pe releu și forță',sub:'1L · KM · Q · F · M',kicker:'Atelier · pasul 3',title:'Ieșiri pe releu și schema de forță a unui motor',lead:'Ieșirea pe releu este un contact liber de potențial. Ea alimentează lămpi, bobine de releu sau contactor; contactorul comută motorul în circuitul de forță.',tag:'Comandă + forță',
+   theory:['O ieșire pe releu închide un contact între borna comună (1L, 2L) și borna canalului. Comuna poate fi legată la 24 V DC sau la 230 V AC, deci același modul poate comanda sarcini diferite pe grupuri diferite. Releele sunt lente și au un număr limitat de comutări, deci nu sunt potrivite pentru comutări rapide (PWM).','Un motor trifazat nu se leagă direct la PLC. Ieșirea alimentează bobina contactorului KM (A1-A2), iar contactele principale ale KM comută cele trei faze. Disjunctorul Q protejează la scurtcircuit, iar releul termic F protejează motorul la suprasarcină.','Releul termic nu oprește singur motorul: la declanșare deschide contactul auxiliar 95-96. Dacă acest contact nu este cablat la o intrare și folosit în program, motorul continuă să meargă suprasolicitat.'],
+   steps:['Pornește motorul KM1 cu S1 și urmărește schema de forță.','Clic pe F1 în schema de forță: motorul se oprește, iar H2 se aprinde.','Șterge contactul F1 de pe intrare, repornește motorul și declanșează din nou F: urmărește avertizarea.'],
+   q:'Ce se întâmplă dacă releul termic declanșează, dar contactul 95-96 nu este folosit în program?',a:['Motorul se oprește oricum','Motorul continuă să meargă suprasolicitat','CPU trece în STOP'],ok:1,why:'Releul termic deschide doar contactul auxiliar; oprirea o face contactorul, comandat de program.'},
+  {nav:'Program Ladder și test',sub:'Editează și verifică',kicker:'Atelier · pasul 4',title:'Scrie programul Ladder și testează-l pe instalație',lead:'Rețelele de jos sunt editabile: clic pe „+” pentru un contact, clic pe bobină pentru a o schimba. Provocările se bifează singure.',tag:'Editor LAD',
+   theory:['Fiecare rețea are trei ramuri în paralel, fiecare cu până la cinci contacte în serie, și o bobină. Operanzii sunt variabilele create de echipamentele cablate, plus opt biți de memorie (Mem1…Mem8).','Pentru automenținere, a doua ramură conține contactul ieșirii (KM1) în locul butonului START, urmat de aceleași condiții de oprire (STOP, termic).','Programul și cablajul se salvează automat în browser. Butonul „Exemplu” reface configurația de pornire, iar „Golește” pornește de la zero.'],
+   steps:['Golește atelierul și cablează: START, STOP, termic, un motor și două lămpi.','Scrie programul de pornire / oprire cu automenținere și protecție termică.','Bifează toate cele cinci provocări din coloana din dreapta.'],
+   q:'În grila Ladder, cum se obține automenținerea motorului KM1?',a:['O ramură paralelă cu contactul KM1 în locul butonului START','O bobină SET pe butonul STOP','Un contact NC pe START'],ok:0,why:'Contactul KM1 în paralel cu START menține bobina alimentată după eliberarea butonului.'}
+];
+
+PLCLab.module({
+  num:9,title:'Atelier: cablare și Ladder',
+  railNote:'Modulul 09 · configurezi PLC-ul, tragi echipamentele pe intrări și ieșiri, urmărești schema de conexiuni și de forță și scrii programul Ladder.',
+  disclaimer:'Atelier didactic. Schemele sunt simplificate (fără siguranțe pe circuitele de comandă, fără oprire de urgență). O instalație reală se proiectează conform standardelor de siguranță a mașinilor.',
+  lessons,
+  build(ctx){
+    const ui=ctx.ui;
+    load();
+    ctx.lab.innerHTML=`<section class="card"><div class="card-h"><div><h2>Echipamente de câmp</h2><small>Trage pe un canal liber din schemă, sau atinge echipamentul și apoi canalul</small></div></div><div class="card-b" id="pal"></div></section>
+    <section class="card" style="margin-top:16px"><div class="card-h"><div><h2>Schema de conexiuni (comandă 24 V DC)</h2><small>G1 · SM 1221 DI16 · CPU 1214C · SM 1222 DQ16 releu · clic pe echipamente în timpul simulării</small></div><span class="chip" id="wchip"></span></div><div class="card-b"><div class="stage scroll wstage" id="wire"></div></div></section>
+    <div class="ws-top" style="margin-top:16px">
+      <section class="card"><div class="card-h"><div><h2>Schema de forță</h2><small>Q disjunctor · KM contactor · F releu termic · M motor</small></div></div><div class="card-b" id="pow"></div></section>
+      <section class="card"><div class="card-h"><div><h2>Listă și provocări</h2><small>Redenumește · șterge · verifică</small></div></div><div class="card-b" id="side"></div></section>
+    </div>
+    <section class="card" style="margin-top:16px"><div class="card-h"><div><h2>Program Ladder</h2><small>OB1 · rețele editabile</small></div></div><div class="card-b"><div class="tb"><button type="button" class="btn sm pri" data-w="addnet">+ Rețea nouă</button><button type="button" class="btn sm" data-w="example">Exemplu: pornire motor</button><button type="button" class="btn sm" data-w="clearprog">Golește programul</button><button type="button" class="btn sm" data-w="clearall">Golește tot atelierul</button></div><div id="simw"></div></div></section>`;
+    const $=id=>ctx.lab.querySelector('#'+id);
+    const sim=PLCSim.create($('simw'),{device:'PLC_1 [CPU 1214C DC/DC/DC]',block:'Main [OB1]',cpuShort:'PLC_1',inputs:false,
+      hooks:{
+        beforeScan(s){W.devs.forEach(d=>{if(d.io==='di'&&s.tags[d.name])s.tags[d.name].field=signal(d)})},
+        paint(s){injectDel()}
+      },
+      onEdit(){save();paintAll()}
+    });
+    W.sim=sim;
+    function program(){
+      const tags=W.devs.slice().sort((a,b)=>(a.io===b.io?a.ch-b.ch:a.io==='di'?-1:1)).map(d=>({name:d.name,addr:addr(d.io,d.ch),io:d.io==='di'?'process':'none',comment:T[d.type].label+(d.type==='btn_nc'||d.type==='th'?' · 1 în repaus':'')}));
+      return {tags:tags.concat(MEM),networks:W.nets,trace:W.devs.filter(d=>d.io==='do').slice(0,3).map(d=>d.name).concat(W.devs.filter(d=>d.io==='di').slice(0,3).map(d=>d.name))};
+    }
+    function reload(){
+      const names=new Set(W.devs.map(d=>d.name).concat(MEM.map(m=>m.name)));
+      W.nets.forEach(n=>{n.grid.rows.forEach(r=>r.forEach((e,i)=>{if(e&&!names.has(e.tag))r[i]=null}));if(n.grid.out&&!names.has(n.grid.out.tag))n.grid.out={t:'COIL',tag:'Mem1'}});
+      sim.load(program());save();paintAll();
+    }
+    function injectDel(){
+      $('simw').querySelectorAll('.net-h').forEach((h,i)=>{if(!h.querySelector('.delnet')){const b=document.createElement('button');b.type='button';b.className='delnet';b.dataset.delnet=i;b.textContent='Șterge rețeaua';h.appendChild(b)}});
+    }
+    function palette(){
+      const grp=(io,title)=>`<div><div class="pal-h" style="margin-top:0">${title}</div><div class="pal-g">${Object.entries(T).filter(([k,t])=>t.io===io).map(([k,t])=>`<button type="button" class="pi ${st.armed===k?'armed':''}" data-pt="${k}" title="${t.label}">${icon(k,true,28)}<span>${t.short}</span></button>`).join('')}</div></div>`;
+      const eq=W.devs.slice().sort((a,b)=>(a.io===b.io?a.ch-b.ch:a.io==='di'?-1:1)).map(d=>`<tr><td style="width:26px">${icon(d.type,false,22)}</td><td><input value="${esc(d.name)}" data-ren="${d.id}" aria-label="Nume ${esc(d.name)}" maxlength="14"></td><td class="a">${addr(d.io,d.ch)}</td><td><button type="button" data-rm="${d.id}" aria-label="Șterge">×</button></td></tr>`).join('');
+      $('pal').innerHTML=`<div class="pal-2">${grp('di','Intrări · SM 1221 DI16')}${grp('do','Ieșiri · SM 1222 DQ16 releu')}</div>`+(st.armed?`<div style="margin-top:10px">${ui.note(`<b>${T[st.armed].short}</b> selectat: atinge un canal liber de ${T[st.armed].io==='di'?'intrare':'ieșire'} (Esc anulează).`,'')}</div>`:'');
+      $('side').innerHTML=`<div class="pal-h" style="margin-top:0">Lista de echipamente (${W.devs.length})</div><table class="eq"><tbody>${eq||'<tr><td>niciun echipament</td></tr>'}</tbody></table>`
+        +`<div class="pal-h">Provocări (${st.checks.size} / ${CH.length})</div>${CH.map(c=>`<div class="chk ${st.checks.has(c.id)?'ok':''}"><i>${st.checks.has(c.id)?'✓':''}</i><span><b>${c.t}</b><small>${c.d}</small></span></div>`).join('')}`;
+    }
+    let lastSig='';
+    function paintAll(force){
+      const sig=JSON.stringify([W.devs.map(d=>[d.id,d.name,d.ch,d.pressed,d.on,d.trip,d.qon]),Object.values(sim.sim.tags).map(t=>t.area==='Q'?t.field:t.value),sim.sim.run,st.armed,st.checks.size]);
+      if(!force&&sig===lastSig)return;lastSig=sig;
+      $('wire').innerHTML=wiring();$('pow').innerHTML=power();
+      const act=document.activeElement;if(!(act&&act.dataset&&act.dataset.ren))palette();
+      const nd=W.devs.filter(d=>d.io==='di').length,nq=W.devs.filter(d=>d.io==='do').length;
+      $('wchip').textContent=`${nd} / 16 DI · ${nq} / 16 DQ`;$('wchip').className='chip acc';
+    }
+    setInterval(()=>{observe();paintAll()},100);
+    // ---- plasare ----
+    function place(type,io,ch){
+      if(T[type].io!==io||devAt(io,ch))return false;
+      const d=newDev(type,ch);W.devs.push(d);
+      if(type==='motor'){const th=W.devs.find(x=>x.type==='th'&&!x.motor);if(th)th.motor=d.id}
+      st.armed=null;reload();return true;
+    }
+    function removeDev(id){const d=W.devs.find(x=>x.id===id);if(!d)return;W.devs=W.devs.filter(x=>x!==d);if(d.type==='motor')W.devs.forEach(x=>{if(x.motor===id)x.motor=null});reload()}
+    // ---- drag & drop din paletă ----
+    let drag=null;
+    ctx.lab.addEventListener('pointerdown',e=>{
+      const pi=e.target.closest('[data-pt]');
+      if(pi&&ctx.lab.contains(pi)&&pi.classList.contains('pi')){
+        e.preventDefault();
+        drag={type:pi.dataset.pt,x:e.clientX,y:e.clientY,moved:false,ghost:null,hot:null};
+        const mv=ev=>{
+          if(!drag)return;
+          if(!drag.moved&&Math.hypot(ev.clientX-drag.x,ev.clientY-drag.y)>6){drag.moved=true;drag.ghost=document.createElement('div');drag.ghost.className='ghost';drag.ghost.textContent=T[drag.type].short;document.body.appendChild(drag.ghost);const w=$('wsvg');if(w)w.classList.add('drag-'+T[drag.type].io)}
+          if(drag.moved){drag.ghost.style.left=ev.clientX+'px';drag.ghost.style.top=ev.clientY+'px';
+            const el=document.elementFromPoint(ev.clientX,ev.clientY),sl=el&&el.closest&&el.closest('[data-slot]');
+            if(drag.hot&&drag.hot!==sl)drag.hot.classList.remove('hot');
+            if(sl&&sl.dataset.slot.startsWith(T[drag.type].io)){sl.classList.add('hot');drag.hot=sl}else drag.hot=null;}
+        };
+        const up=ev=>{
+          window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);
+          if(!drag)return;const d=drag;drag=null;
+          if(d.ghost)d.ghost.remove();
+          if(!d.moved){st.armed=st.armed===d.type?null:d.type;paintAll(true);return}
+          const el=document.elementFromPoint(ev.clientX,ev.clientY),sl=el&&el.closest&&el.closest('[data-slot]');
+          if(sl){const [io,ch]=sl.dataset.slot.split(',');place(d.type,io,+ch)}
+          paintAll(true);
+        };
+        window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);
+        return;
+      }
+      const dv=e.target.closest('[data-dev]');
+      if(dv&&$('wire').contains(dv)){
+        const d=W.devs.find(x=>x.id===+dv.dataset.dev);if(!d||d.io!=='di')return;
+        e.preventDefault();
+        if(T[d.type].mode==='push'){d.pressed=true;sim.scan();paintAll(true);const up=()=>{d.pressed=false;sim.scan();paintAll(true);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up)};window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up)}
+        else if(d.type==='th'){const m=motorOf(d);if(m)m.trip=!m.trip;else d.trip=!d.trip;sim.scan();paintAll(true)}
+        else{d.on=!d.on;sim.scan();paintAll(true)}
+        return;
+      }
+      const dl=e.target.closest('[data-del]');if(dl&&$('wire').contains(dl)){e.preventDefault();removeDev(+dl.dataset.del);return}
+      const sl=e.target.closest('[data-slot]');if(sl&&st.armed){e.preventDefault();const [io,ch]=sl.dataset.slot.split(',');if(!place(st.armed,io,+ch))paintAll(true);return}
+      const q=e.target.closest('[data-q]');if(q){const m=W.devs.find(x=>x.id===+q.dataset.q);if(m){m.qon=!m.qon;paintAll(true)}return}
+      const f=e.target.closest('[data-f]');if(f){const m=W.devs.find(x=>x.id===+f.dataset.f);if(m){m.trip=!m.trip;sim.scan();paintAll(true)}return}
+    });
+    ctx.lab.addEventListener('click',e=>{
+      const rm=e.target.closest('[data-rm]');if(rm){removeDev(+rm.dataset.rm);return}
+      const dn=e.target.closest('[data-delnet]');if(dn){W.nets.splice(+dn.dataset.delnet,1);sim.load(program());save();return}
+      const w=e.target.closest('[data-w]');if(!w)return;const a=w.dataset.w;
+      if(a==='addnet'){const q=W.devs.find(d=>d.io==='do');W.nets.push(G([],COIL(q?q.name:'Mem1'),'Rețea nouă'));sim.load(program());save();setTimeout(()=>{const n=$('simw').querySelectorAll('.net');if(n.length)n[n.length-1].scrollIntoView({block:'center',behavior:'smooth'})},50)}
+      if(a==='example'){example();st.checks.clear();reload()}
+      if(a==='clearprog'){W.nets=[G([],COIL('Mem1'),'Rețea nouă')];reload()}
+      if(a==='clearall'){W.devs=[];W.nets=[G([],COIL('Mem1'),'Rețea nouă')];st.checks.clear();reload()}
+    });
+    ctx.lab.addEventListener('change',e=>{
+      const r=e.target.closest('[data-ren]');if(!r)return;const d=W.devs.find(x=>x.id===+r.dataset.ren);if(!d)return;
+      let n=r.value.trim().replace(/[^A-Za-z0-9_]/g,'_').slice(0,14);if(!/^[A-Za-z]/.test(n))n='X'+n;
+      if(!n||W.devs.some(x=>x!==d&&x.name===n)||MEM.some(m=>m.name===n)){r.value=d.name;return}
+      const old=d.name;d.name=n;
+      W.nets.forEach(net=>{net.grid.rows.forEach(row=>row.forEach(el=>{if(el&&el.tag===old)el.tag=n}));if(net.grid.out&&net.grid.out.tag===old)net.grid.out.tag=n});
+      r.blur();reload();
+    });
+    document.addEventListener('keydown',e=>{if(e.key==='Escape'&&st.armed){st.armed=null;paintAll(true)}});
+    sim.load(program());paintAll(true);
+    return {show(i){paintAll(true)}};
+  }
+});
+})();
+</script>
+</body>
+</html>
